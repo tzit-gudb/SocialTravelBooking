@@ -6,7 +6,7 @@
     "dev:web": "pnpm --filter @stb/web dev",
     "dev:mobile": "pnpm --filter @stb/mobile start",
     "dev:mobile:web": "pnpm --filter @stb/mobile web",
-    "dev:api": "php apps/api/artisan serve --host=0.0.0.0",
+    "dev:api": "php -d upload_max_filesize=20M -d post_max_size=25M apps/api/artisan serve --host=0.0.0.0",
     "dev:reverb": "php apps/api/artisan reverb:start --debug",
     "dev:queue": "php apps/api/artisan queue:work --tries=3 --timeout=90",
     "dev:schedule": "php apps/api/artisan schedule:work",
