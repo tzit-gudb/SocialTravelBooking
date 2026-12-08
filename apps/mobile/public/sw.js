@@ -23,8 +23,12 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  // Never intercept API calls, WebSockets, or cross-origin requests
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
+  // Never intercept API calls, WebSockets, cross-origin requests, or content-hashed Expo bundles
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/_expo/")
+  ) {
     return;
   }
 

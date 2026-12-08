@@ -102,7 +102,7 @@ function AppBootstrapShell({ fontsLoaded }) {
 }
 
 export default function App() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Quicksand_600SemiBold,
     Quicksand_700Bold,
     PlusJakartaSans_400Regular,
@@ -110,6 +110,15 @@ export default function App() {
     PlusJakartaSans_600SemiBold,
     PlusJakartaSans_700Bold,
   });
+  const [fontTimedOut, setFontTimedOut] = useState(false);
+
+  useEffect(() => {
+    if (fontsLoaded || fontError) return undefined;
+    const timer = setTimeout(() => setFontTimedOut(true), 2500);
+    return () => clearTimeout(timer);
+  }, [fontsLoaded, fontError]);
+
+  const effectiveFontsReady = fontsLoaded || Boolean(fontError) || fontTimedOut;
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -118,7 +127,7 @@ export default function App() {
           <ExploreDataProvider>
             <SearchFilterProvider>
               <PendingBookingProvider>
-                <AppBootstrapShell fontsLoaded={fontsLoaded} />
+                <AppBootstrapShell fontsLoaded={effectiveFontsReady} />
               </PendingBookingProvider>
             </SearchFilterProvider>
           </ExploreDataProvider>
