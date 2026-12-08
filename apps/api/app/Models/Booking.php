@@ -27,6 +27,8 @@ class Booking extends Model
         'duration_units',
         'checked_in_at',
         'checkout_requested_at',
+        'actual_checkout_at',
+        'completed_at',
         'unit_price',
         'subtotal',
         'promotion_discount_amount',
@@ -44,6 +46,8 @@ class Booking extends Model
         'metadata',
         'cancel_reason',
         'cancelled_at',
+        'reminder_sent_at',
+        'review_prompt_sent_at',
     ];
 
     protected function casts(): array
@@ -53,8 +57,12 @@ class Booking extends Model
             'end_date' => 'date',
             'checked_in_at' => 'datetime',
             'checkout_requested_at' => 'datetime',
+            'actual_checkout_at' => 'datetime',
+            'completed_at' => 'datetime',
             'payment_expires_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'reminder_sent_at' => 'datetime',
+            'review_prompt_sent_at' => 'datetime',
             'quantity' => 'integer',
             'duration_units' => 'integer',
             'unit_price' => 'decimal:2',

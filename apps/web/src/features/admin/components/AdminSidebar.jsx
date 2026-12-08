@@ -148,16 +148,37 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
       })
       .catch(() => {});
 
+    const handleRealtimeReport = (e) => {
+      const nextPending = e?.detail?.pending_count;
+      if (nextPending !== undefined && nextPending !== null) {
+        setPendingReportsCount(Number(nextPending));
+      }
+    };
+
+    window.addEventListener("stb:report-updated", handleRealtimeReport);
+
     return () => {
       isMounted = false;
+      window.removeEventListener("stb:report-updated", handleRealtimeReport);
     };
   }, [location.pathname]);
 
-  // Tự động nạp số lượng hồ sơ KYC chờ duyệt nếu cha không truyền vào
+  // Tự động nạp số lượng hồ sơ KYC chờ duyệt và đồng bộ realtime trên mọi trang Admin
   useEffect(() => {
+    const handleRealtimeKyc = (e) => {
+      const nextPending = e?.detail?.pending_count;
+      if (nextPending !== undefined && nextPending !== null) {
+        setPendingCount(Number(nextPending));
+      }
+    };
+
+    window.addEventListener("stb:kyc-updated", handleRealtimeKyc);
+
     if (customPendingCount !== undefined) {
       setPendingCount(customPendingCount);
-      return;
+      return () => {
+        window.removeEventListener("stb:kyc-updated", handleRealtimeKyc);
+      };
     }
 
     let isMounted = true;
@@ -175,6 +196,7 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
 
     return () => {
       isMounted = false;
+      window.removeEventListener("stb:kyc-updated", handleRealtimeKyc);
     };
   }, [customPendingCount]);
 

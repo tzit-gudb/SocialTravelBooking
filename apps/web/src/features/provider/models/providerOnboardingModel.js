@@ -3,20 +3,10 @@
  * Ánh xạ thông tin hồ sơ đối tác và người đại diện quản lý.
  */
 
-export const BUSINESS_TYPES = [
-  { id: "1", name: "Tour du lịch & Trải nghiệm", group: "Giải trí" },
-  { id: "2", name: "Khách sạn", group: "Chỗ ở" },
-  { id: "3", name: "Homestay & Villa", group: "Chỗ ở" },
-  { id: "4", name: "Resort", group: "Chỗ ở" },
-  { id: "5", name: "Phương tiện di chuyển", group: "Phương tiện" },
-  { id: "6", name: "Vé tàu & Vận chuyển", group: "Phương tiện" },
-  { id: "7", name: "Nhà hàng & Ẩm thực", group: "Ăn uống" },
-];
-
 export const INITIAL_PROVIDER_ONBOARDING_DATA = {
   business_name: "",
   representative_name: "",
-  business_type_id: "1",
+  business_type_id: "",
   phone: "",
   address: "",
   description: "",
@@ -25,10 +15,14 @@ export const INITIAL_PROVIDER_ONBOARDING_DATA = {
 };
 
 /**
- * Tìm tên loại hình theo ID
+ * Tìm tên loại hình theo ID từ danh sách business_types tải về từ API
  */
-export function getBusinessTypeName(typeId) {
-  const found = BUSINESS_TYPES.find((item) => String(item.id) === String(typeId));
+export function getBusinessTypeName(typeId, businessTypes = []) {
+  if (!typeId || !Array.isArray(businessTypes) || businessTypes.length === 0) {
+    return "Dịch vụ du lịch";
+  }
+
+  const found = businessTypes.find((item) => String(item.id) === String(typeId));
   return found ? found.name : "Dịch vụ du lịch";
 }
 

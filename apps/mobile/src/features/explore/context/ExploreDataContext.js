@@ -1,73 +1,103 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { mobileQueryKeys } from "../../../lib/queryClient";
 import exploreService from "../services/exploreService";
 
 const ExploreDataContext = createContext(null);
 
+const CATALOG_STALE_MS = 5 * 60 * 1000;
+const FEED_STALE_MS = 60 * 1000;
+
 /**
- * Context nạp trước toàn bộ dữ liệu Trang chủ ngay trong lúc hiển thị SplashScreen.
+ * Context nạp trước toàn bộ dữ liệu Trang chủ qua TanStack Query (cache + deduplication).
  * Khi bootstrap hoàn tất (thành công hoặc fallback an toàn), SplashScreen mới ẩn đi.
  */
 export function ExploreDataProvider({ children }) {
-  const [locations, setLocations] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [services, setServices] = useState([]);
-  const [featuredPosts, setFeaturedPosts] = useState([]);
-  const [campaigns, setCampaigns] = useState([]);
-  const [isBootstrapped, setIsBootstrapped] = useState(false);
+  const queryClient = useQueryClient();
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const loadInitialData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setIsRefreshing(true);
-    try {
-      const [locRes, catRes, svcRes, postRes, campRes] = await Promise.allSettled([
-        exploreService.fetchLocations(),
-        exploreService.fetchCategories(),
-        exploreService.fetchServices({ per_page: 20 }),
-        exploreService.fetchFeaturedPosts(12),
-        exploreService.fetchActiveCampaigns(),
-      ]);
+  const results = useQueries({
+    queries: [
+      {
+        queryKey: mobileQueryKeys.exploreLocations(),
+        queryFn: async () => {
+          const res = await exploreService.fetchLocations();
+          return Array.isArray(res?.data) ? res.data : [];
+        },
+        staleTime: CATALOG_STALE_MS,
+      },
+      {
+        queryKey: mobileQueryKeys.exploreCategories(),
+        queryFn: async () => {
+          const res = await exploreService.fetchCategories();
+          return Array.isArray(res?.data) ? res.data : [];
+        },
+        staleTime: CATALOG_STALE_MS,
+      },
+      {
+        queryKey: mobileQueryKeys.exploreServices({ per_page: 20 }),
+        queryFn: async () => {
+          const res = await exploreService.fetchServices({ per_page: 20 });
+          return Array.isArray(res?.data) ? res.data : [];
+        },
+        staleTime: FEED_STALE_MS,
+      },
+      {
+        queryKey: mobileQueryKeys.exploreFeaturedPosts(),
+        queryFn: async () => {
+          const res = await exploreService.fetchFeaturedPosts(12);
+          return Array.isArray(res?.data) ? res.data : [];
+        },
+        staleTime: FEED_STALE_MS,
+      },
+      {
+        queryKey: mobileQueryKeys.exploreCampaigns(),
+        queryFn: async () => {
+          const res = await exploreService.fetchActiveCampaigns();
+          return Array.isArray(res?.data) ? res.data : [];
+        },
+        staleTime: CATALOG_STALE_MS,
+      },
+    ],
+  });
 
-      if (locRes.status === "fulfilled" && Array.isArray(locRes.value?.data)) {
-        setLocations(locRes.value.data);
-      }
-      if (catRes.status === "fulfilled" && Array.isArray(catRes.value?.data)) {
-        setCategories(catRes.value.data);
-      }
-      if (svcRes.status === "fulfilled" && Array.isArray(svcRes.value?.data)) {
-        setServices(svcRes.value.data);
-      }
-      if (postRes.status === "fulfilled" && Array.isArray(postRes.value?.data)) {
-        setFeaturedPosts(postRes.value.data);
-      }
-      if (campRes.status === "fulfilled" && Array.isArray(campRes.value?.data)) {
-        setCampaigns(campRes.value.data);
-      }
+  const [locQuery, catQuery, svcQuery, postQuery, campQuery] = results;
+
+  const isBootstrapped = results.every((q) => !q.isPending);
+
+  const refreshExploreData = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await queryClient.invalidateQueries({ queryKey: ["mobile", "explore"] });
     } finally {
-      setIsBootstrapped(true);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [queryClient]);
 
-  useEffect(() => {
-    loadInitialData(false);
-  }, [loadInitialData]);
-
-  return (
-    <ExploreDataContext.Provider
-      value={{
-        locations,
-        categories,
-        services,
-        featuredPosts,
-        campaigns,
-        isBootstrapped,
-        isRefreshing,
-        refreshExploreData: () => loadInitialData(true),
-      }}
-    >
-      {children}
-    </ExploreDataContext.Provider>
+  const value = useMemo(
+    () => ({
+      locations: locQuery.data ?? [],
+      categories: catQuery.data ?? [],
+      services: svcQuery.data ?? [],
+      featuredPosts: postQuery.data ?? [],
+      campaigns: campQuery.data ?? [],
+      isBootstrapped,
+      isRefreshing,
+      refreshExploreData,
+    }),
+    [
+      locQuery.data,
+      catQuery.data,
+      svcQuery.data,
+      postQuery.data,
+      campQuery.data,
+      isBootstrapped,
+      isRefreshing,
+      refreshExploreData,
+    ],
   );
+
+  return <ExploreDataContext.Provider value={value}>{children}</ExploreDataContext.Provider>;
 }
 
 export function useExploreData() {

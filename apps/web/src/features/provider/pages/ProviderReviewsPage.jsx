@@ -96,15 +96,15 @@ export default function ProviderReviewsPage() {
   useEffect(() => {
     if (!providerId) return undefined;
 
-    const channelName = `provider.${providerId}.reviews`;
-    const channel = echo.channel(channelName);
-
-    channel.listen(".review.updated", () => {
+    const channel = echo.private(`provider.${providerId}`);
+    const handleReviewUpdated = () => {
       loadReviews();
-    });
+    };
+
+    channel.listen(".review.updated", handleReviewUpdated);
 
     return () => {
-      echo.leaveChannel(channelName);
+      channel.stopListening(".review.updated", handleReviewUpdated);
     };
   }, [providerId, loadReviews]);
 

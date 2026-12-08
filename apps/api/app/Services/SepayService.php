@@ -352,6 +352,8 @@ class SepayService
                     'booking_code' => $result['booking_code'] ?? null,
                 ]);
             }
+
+            app(TransactionalMailService::class)->sendBookingConfirmedTicket($result['_booking_model']);
         }
 
         unset($result['_booking_model']);

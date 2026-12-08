@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Events\PostInteractionUpdated;
+use App\Events\SocialNotificationCreated;
 use App\Models\Comment;
 use App\Models\Post;
 use App\Models\PostMedia;
@@ -10,8 +12,11 @@ use App\Models\SocialNotification;
 use App\Models\SocialProfile;
 use App\Models\Tag;
 use App\Models\User;
+use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -138,7 +143,10 @@ class SocialService
                 ->all();
 
             if (empty($savedIds)) {
-                return $this->emptyPaginatedResponse($perPage);
+                $useCursorEmpty = (array_key_exists('cursor', $filters) && $filters['cursor'] !== null)
+                    || ($filters['pagination'] ?? null) === 'cursor';
+
+                return $this->emptyPaginatedResponse($perPage, $useCursorEmpty);
             }
             $query->whereIn('id', $savedIds)
                 ->where(function ($q) use ($viewer) {
@@ -169,10 +177,20 @@ class SocialService
 
         if (! empty($filters['q'])) {
             $keyword = trim((string) $filters['q']);
-            $query->where(function ($q) use ($keyword) {
-                $q->where('content', 'ilike', "%{$keyword}%")
-                    ->orWhere('location_name', 'ilike', "%{$keyword}%")
-                    ->orWhereHas('tags', fn ($tq) => $tq->where('name', 'ilike', "%{$keyword}%"));
+            $escaped = str_replace(['%', '_'], ['\\%', '\\_'], $keyword);
+            $isPgsql = DB::getDriverName() === 'pgsql';
+
+            $query->where(function ($q) use ($escaped, $isPgsql) {
+                if ($isPgsql) {
+                    $q->whereRaw(
+                        "immutable_unaccent(coalesce(content, '') || ' ' || coalesce(location_name, '')) LIKE '%' || immutable_unaccent(?) || '%'",
+                        [$escaped]
+                    )->orWhereHas('tags', fn ($tq) => $tq->where('name', 'ilike', "%{$escaped}%"));
+                } else {
+                    $q->where('content', 'ilike', "%{$escaped}%")
+                        ->orWhere('location_name', 'ilike', "%{$escaped}%")
+                        ->orWhereHas('tags', fn ($tq) => $tq->where('name', 'ilike', "%{$escaped}%"));
+                }
             });
         }
 
@@ -181,10 +199,21 @@ class SocialService
             $query->whereHas('tags', fn ($tq) => $tq->where('name', $tagName));
         }
 
-        $paginator = $query
-            ->orderByDesc('is_pinned')
-            ->latest('created_at')
-            ->paginate($perPage);
+        $useCursor = (array_key_exists('cursor', $filters) && $filters['cursor'] !== null)
+            || ($filters['pagination'] ?? null) === 'cursor';
+
+        $query->orderByDesc('is_pinned')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+
+        if ($useCursor) {
+            $cursorValue = isset($filters['cursor']) && $filters['cursor'] !== '' ? (string) $filters['cursor'] : null;
+            $paginator = $query->cursorPaginate($perPage, ['*'], 'cursor', $cursorValue);
+
+            return $this->formatCursorPaginatedPosts($paginator, $viewer);
+        }
+
+        $paginator = $query->paginate($perPage);
 
         return $this->formatPaginatedPosts($paginator, $viewer);
     }
@@ -309,7 +338,7 @@ class SocialService
             throw new NotFoundHttpException('Không tìm thấy bài viết.');
         }
 
-        return DB::transaction(function () use ($user, $post) {
+        $result = DB::transaction(function () use ($user, $post) {
             $existing = DB::table('likes')
                 ->where('user_id', $user->id)
                 ->where('post_id', $post->id)
@@ -356,6 +385,19 @@ class SocialService
                 'likes_count' => $likesCount,
             ];
         });
+
+        try {
+            PostInteractionUpdated::dispatch(
+                $post->id,
+                'like',
+                (int) $result['likes_count'],
+                (int) $post->fresh()->comments_count
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát PostInteractionUpdated (like): '.$e->getMessage());
+        }
+
+        return $result;
     }
 
     /**
@@ -478,9 +520,24 @@ class SocialService
             'user.touristProfile:id,user_id,name',
         ]);
 
+        $formattedComment = $this->formatComment($comment);
+        $freshPost = $post->fresh();
+
+        try {
+            PostInteractionUpdated::dispatch(
+                $post->id,
+                'comment',
+                (int) $freshPost->likes_count,
+                (int) $freshPost->comments_count,
+                $formattedComment
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát PostInteractionUpdated (comment): '.$e->getMessage());
+        }
+
         return [
-            'comment' => $this->formatComment($comment),
-            'comments_count' => (int) $post->fresh()->comments_count,
+            'comment' => $formattedComment,
+            'comments_count' => (int) $freshPost->comments_count,
         ];
     }
 
@@ -620,11 +677,17 @@ class SocialService
     }
 
     /**
-     * Danh sách hoạt động / thông báo MXH của người dùng.
+     * Danh sách hoạt động / thông báo MXH của người dùng (hỗ trợ cả Cursor Pagination & Page Pagination).
+     *
+     * @param  array<string, mixed>  $options
      */
-    public function listActivity(User $user, int $perPage = 25): array
+    public function listActivity(User $user, int $perPage = 25, array $options = []): array
     {
-        $paginator = SocialNotification::query()
+        $limit = min(max($perPage, 1), 50);
+        $useCursor = (array_key_exists('cursor', $options) && $options['cursor'] !== null)
+            || ($options['pagination'] ?? null) === 'cursor';
+
+        $baseQuery = SocialNotification::query()
             ->where('user_id', $user->id)
             ->with([
                 'actor:id,email,role',
@@ -632,15 +695,38 @@ class SocialService
                 'actor.touristProfile:id,user_id,name',
                 'post:id,content,location_name',
             ])
-            ->latest('created_at')
-            ->paginate(min(max($perPage, 1), 50));
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+
+        if ($useCursor) {
+            $cursorVal = isset($options['cursor']) && $options['cursor'] !== '' ? (string) $options['cursor'] : null;
+            $paginator = $baseQuery->cursorPaginate($limit, ['*'], 'cursor', $cursorVal);
+            $collection = $paginator->getCollection();
+            $meta = [
+                'pagination' => 'cursor',
+                'per_page' => $paginator->perPage(),
+                'next_cursor' => $paginator->nextCursor()?->encode(),
+                'prev_cursor' => $paginator->previousCursor()?->encode(),
+                'has_more' => $paginator->hasMorePages(),
+            ];
+        } else {
+            $paginator = $baseQuery->paginate($limit);
+            $collection = $paginator->getCollection();
+            $meta = [
+                'pagination' => 'page',
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ];
+        }
 
         $unreadCount = SocialNotification::query()
             ->where('user_id', $user->id)
             ->where('is_read', false)
             ->count();
 
-        $items = $paginator->getCollection()->map(function (SocialNotification $n) {
+        $items = $collection->map(function (SocialNotification $n) {
             $actorProfile = $n->actor?->socialProfile;
             $actorName = $actorProfile?->display_name ?? $n->actor?->display_name ?? 'Người dùng';
             $actorUsername = $actorProfile?->username ?? explode('@', $n->actor?->email ?? 'traveler')[0];
@@ -675,12 +761,7 @@ class SocialService
         return [
             'data' => $items,
             'unread_count' => $unreadCount,
-            'meta' => [
-                'current_page' => $paginator->currentPage(),
-                'last_page' => $paginator->lastPage(),
-                'per_page' => $paginator->perPage(),
-                'total' => $paginator->total(),
-            ],
+            'meta' => $meta,
         ];
     }
 
@@ -721,7 +802,7 @@ class SocialService
             return;
         }
 
-        SocialNotification::query()->create([
+        $notification = SocialNotification::query()->create([
             'user_id' => $recipientId,
             'actor_id' => $actorId,
             'type' => $type,
@@ -730,6 +811,12 @@ class SocialService
             'data' => $data ?: null,
             'is_read' => false,
         ]);
+
+        try {
+            SocialNotificationCreated::dispatch($notification);
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát SocialNotificationCreated: '.$e->getMessage());
+        }
     }
 
     private function formatProfile(SocialProfile $profile, bool $isFollowing, bool $isOwner): array
@@ -755,7 +842,42 @@ class SocialService
 
     private function formatPaginatedPosts(LengthAwarePaginator $paginator, User $viewer): array
     {
-        $collection = $paginator->getCollection();
+        $items = $this->formatPostCollection($paginator->getCollection(), $viewer);
+
+        return [
+            'data' => $items,
+            'meta' => [
+                'pagination' => 'page',
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ];
+    }
+
+    private function formatCursorPaginatedPosts(CursorPaginator $paginator, User $viewer): array
+    {
+        $items = $this->formatPostCollection($paginator->getCollection(), $viewer);
+
+        return [
+            'data' => $items,
+            'meta' => [
+                'pagination' => 'cursor',
+                'per_page' => $paginator->perPage(),
+                'next_cursor' => $paginator->nextCursor()?->encode(),
+                'prev_cursor' => $paginator->previousCursor()?->encode(),
+                'has_more' => $paginator->hasMorePages(),
+            ],
+        ];
+    }
+
+    /**
+     * @param  Collection<int, Post>  $collection
+     * @return array<int, array<string, mixed>>
+     */
+    private function formatPostCollection(Collection $collection, User $viewer): array
+    {
         $postIds = $collection->pluck('id')->all();
         $authorIds = $collection->pluck('user_id')->unique()->values()->all();
 
@@ -786,20 +908,10 @@ class SocialService
                 ->map(fn ($id) => (int) $id)
                 ->all();
 
-        $items = $collection
+        return $collection
             ->map(fn (Post $post) => $this->formatPost($post, $viewer, $likedPostIds, $savedPostIds, $followingAuthorIds))
             ->values()
             ->all();
-
-        return [
-            'data' => $items,
-            'meta' => [
-                'current_page' => $paginator->currentPage(),
-                'last_page' => $paginator->lastPage(),
-                'per_page' => $paginator->perPage(),
-                'total' => $paginator->total(),
-            ],
-        ];
     }
 
     private function formatPost(
@@ -878,11 +990,25 @@ class SocialService
         ];
     }
 
-    private function emptyPaginatedResponse(int $perPage): array
+    private function emptyPaginatedResponse(int $perPage, bool $useCursor = false): array
     {
+        if ($useCursor) {
+            return [
+                'data' => [],
+                'meta' => [
+                    'pagination' => 'cursor',
+                    'per_page' => $perPage,
+                    'next_cursor' => null,
+                    'prev_cursor' => null,
+                    'has_more' => false,
+                ],
+            ];
+        }
+
         return [
             'data' => [],
             'meta' => [
+                'pagination' => 'page',
                 'current_page' => 1,
                 'last_page' => 1,
                 'per_page' => $perPage,

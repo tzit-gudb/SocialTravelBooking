@@ -51,11 +51,25 @@ export const socialService = {
     return response?.data || null;
   },
 
-  async getPosts({ tab = "for_you", userId, q, tag, page = 1, perPage = 15 } = {}) {
+  async getPosts({
+    tab = "for_you",
+    userId,
+    q,
+    tag,
+    page = 1,
+    perPage = 15,
+    cursor = null,
+    pagination = null,
+  } = {}) {
     const params = new URLSearchParams();
     params.append("tab", tab);
-    params.append("page", String(page));
     params.append("per_page", String(perPage));
+    if (pagination === "cursor" || cursor) {
+      params.append("pagination", "cursor");
+      if (cursor) params.append("cursor", String(cursor));
+    } else {
+      params.append("page", String(page));
+    }
     if (userId) params.append("user_id", String(userId));
     if (q && String(q).trim()) params.append("q", String(q).trim());
     if (tag && String(tag).trim()) params.append("tag", String(tag).trim());
@@ -63,7 +77,15 @@ export const socialService = {
     const response = await apiClient.get(`/social/posts?${params.toString()}`);
     return {
       items: Array.isArray(response?.data) ? response.data : [],
-      meta: response?.meta || { current_page: 1, last_page: 1, per_page: perPage, total: 0 },
+      meta: response?.meta || {
+        pagination: pagination || "page",
+        current_page: 1,
+        last_page: 1,
+        per_page: perPage,
+        total: 0,
+        next_cursor: null,
+        has_more: false,
+      },
     };
   },
 
@@ -121,12 +143,28 @@ export const socialService = {
     return response?.data || { query: q, profiles: [], posts: [], trending_tags: [] };
   },
 
-  async getActivity({ page = 1, perPage = 30 } = {}) {
-    const response = await apiClient.get(`/social/activity?page=${page}&per_page=${perPage}`);
+  async getActivity({ page = 1, perPage = 25, cursor = null, pagination = null } = {}) {
+    const params = new URLSearchParams();
+    params.append("per_page", String(perPage));
+    if (pagination === "cursor" || cursor) {
+      params.append("pagination", "cursor");
+      if (cursor) params.append("cursor", String(cursor));
+    } else {
+      params.append("page", String(page));
+    }
+
+    const response = await apiClient.get(`/social/activity?${params.toString()}`);
     return {
       items: Array.isArray(response?.data) ? response.data : [],
       unreadCount: Number(response?.unread_count || 0),
-      meta: response?.meta || { current_page: 1, last_page: 1, total: 0 },
+      meta: response?.meta || {
+        pagination: pagination || "page",
+        current_page: 1,
+        last_page: 1,
+        total: 0,
+        next_cursor: null,
+        has_more: false,
+      },
     };
   },
 

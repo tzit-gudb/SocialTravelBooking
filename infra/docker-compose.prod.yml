@@ -1,0 +1,230 @@
+# ==============================================================================
+# Social Travel Booking — Production All-in-One Docker Compose (1 VPS, 3 Subdomains)
+# ==============================================================================
+# Chỉ mở DUY NHẤT cổng 80 & 443 qua Caddy Reverse Proxy (tự cấp HTTPS Let's Encrypt).
+# Toàn bộ Postgres, Redis, PHP-FPM, Reverb, Queue, Scheduler chạy nội bộ trong `stb_net`
+# để triệt tiêu 100% xung đột cổng và chết tiến trình khi CI/CD.
+#
+# Khởi chạy:
+#   docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod up -d --build
+# ==============================================================================
+
+name: stb-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: stb_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-social_travel}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - stb_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-social_travel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - stb_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: stb_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - stb_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - stb_net
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
+    image: stb-api:latest
+    container_name: stb_api
+    restart: unless-stopped
+    env_file:
+      - ../apps/api/.env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      REVERB_HOST: reverb
+      REVERB_PORT: 8080
+      REVERB_SCHEME: http
+    volumes:
+      - stb_api_storage:/var/www/html/storage/app
+      - stb_api_public:/var/www/public-shared
+      - ../apps/api/.env:/var/www/html/.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "php-fpm -t || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - stb_net
+
+  reverb:
+    image: stb-api:latest
+    container_name: stb_reverb
+    restart: unless-stopped
+    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8080"]
+    env_file:
+      - ../apps/api/.env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      REVERB_SERVER_HOST: 0.0.0.0
+      REVERB_SERVER_PORT: 8080
+    volumes:
+      - stb_api_storage:/var/www/html/storage/app
+      - ../apps/api/.env:/var/www/html/.env:ro
+    depends_on:
+      api:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    networks:
+      - stb_net
+
+  queue:
+    image: stb-api:latest
+    container_name: stb_queue
+    restart: unless-stopped
+    command: ["php", "artisan", "queue:work", "redis", "--sleep=3", "--tries=3", "--timeout=90", "--max-time=3600"]
+    env_file:
+      - ../apps/api/.env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      REVERB_HOST: reverb
+      REVERB_PORT: 8080
+      REVERB_SCHEME: http
+    volumes:
+      - stb_api_storage:/var/www/html/storage/app
+      - ../apps/api/.env:/var/www/html/.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - stb_net
+
+  scheduler:
+    image: stb-api:latest
+    container_name: stb_scheduler
+    restart: unless-stopped
+    command: ["php", "artisan", "schedule:work"]
+    env_file:
+      - ../apps/api/.env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      REVERB_HOST: reverb
+      REVERB_PORT: 8080
+      REVERB_SCHEME: http
+    volumes:
+      - stb_api_storage:/var/www/html/storage/app
+      - ../apps/api/.env:/var/www/html/.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - stb_net
+
+  caddy:
+    build:
+      context: ..
+      dockerfile: infra/docker/caddy-web.Dockerfile
+      args:
+        VITE_API_BASE_URL: https://api.${APP_DOMAIN}/api/v1
+        VITE_REVERB_APP_KEY: ${REVERB_APP_KEY}
+        VITE_REVERB_HOST: api.${APP_DOMAIN}
+        VITE_REVERB_PORT: 443
+        VITE_REVERB_SCHEME: https
+        VITE_CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+        VITE_CLOUDINARY_UPLOAD_PRESET: ${CLOUDINARY_UPLOAD_PRESET:-}
+        VITE_FIREBASE_API_KEY: ${FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_STORAGE_BUCKET: ${FIREBASE_STORAGE_BUCKET:-}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${FIREBASE_MESSAGING_SENDER_ID:-}
+        VITE_FIREBASE_APP_ID: ${FIREBASE_APP_ID:-}
+        VITE_FIREBASE_MEASUREMENT_ID: ${FIREBASE_MEASUREMENT_ID:-}
+        EXPO_PUBLIC_API_BASE_URL: https://api.${APP_DOMAIN}/api/v1
+        EXPO_PUBLIC_REVERB_APP_KEY: ${REVERB_APP_KEY}
+        EXPO_PUBLIC_REVERB_HOST: api.${APP_DOMAIN}
+        EXPO_PUBLIC_REVERB_PORT: 443
+        EXPO_PUBLIC_REVERB_SCHEME: https
+        EXPO_PUBLIC_FIREBASE_API_KEY: ${FIREBASE_API_KEY:-}
+        EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${FIREBASE_AUTH_DOMAIN:-}
+        EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+        EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: ${FIREBASE_STORAGE_BUCKET:-}
+        EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${FIREBASE_MESSAGING_SENDER_ID:-}
+        EXPO_PUBLIC_FIREBASE_APP_ID: ${FIREBASE_APP_ID:-}
+        EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID: ${FIREBASE_MEASUREMENT_ID:-}
+    image: stb-caddy-web:latest
+    container_name: stb_caddy
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN is required}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is required}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - stb_api_public:/var/www/html/public:ro
+      - stb_api_storage:/var/www/html/storage/app:ro
+      - stb_caddy_data:/data
+      - stb_caddy_config:/config
+    depends_on:
+      - api
+      - reverb
+    networks:
+      - stb_net
+
+volumes:
+  stb_pgdata:
+  stb_redisdata:
+  stb_api_storage:
+  stb_api_public:
+  stb_caddy_data:
+  stb_caddy_config:
+
+networks:
+  stb_net:
+    driver: bridge

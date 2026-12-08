@@ -55,6 +55,10 @@ export const providerServiceApi = {
   async fetchLocations() {
     return apiClient.get("/public/locations");
   },
+
+  async generateTourItinerary(payload) {
+    return apiClient.post("/provider/ai/generate-itinerary", payload);
+  },
 };
 
 export default providerServiceApi;

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\ProviderStatus;
 use App\Enums\UserRole;
+use App\Events\KycStatusUpdated;
 use App\Models\ProviderProfile;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -84,7 +85,7 @@ class AdminKycService
      */
     public function approveProvider(int|string $id, User $adminUser, ?string $token = null): array
     {
-        return DB::transaction(function () use ($id, $adminUser, $token) {
+        $result = DB::transaction(function () use ($id, $adminUser, $token) {
             $profile = ProviderProfile::with('user')->findOrFail($id);
 
             $profile->update([
@@ -113,11 +114,23 @@ class AdminKycService
                 'approved_at' => $profile->approved_at?->toIso8601String(),
             ]);
 
-            return $this->formatProfile(
-                $profile->fresh(['businessType', 'user', 'approvedByUser']),
-                $token
-            );
+            $fresh = $profile->fresh(['businessType', 'user', 'approvedByUser']);
+
+            return [
+                'profile' => $fresh,
+                'formatted' => $this->formatProfile($fresh, $token),
+            ];
         });
+
+        try {
+            KycStatusUpdated::dispatch($result['profile'], 'approved');
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát KycStatusUpdated (approved): '.$e->getMessage());
+        }
+
+        app(TransactionalMailService::class)->sendProviderKycResult($result['profile'], true);
+
+        return $result['formatted'];
     }
 
     /**
@@ -127,7 +140,7 @@ class AdminKycService
      */
     public function rejectProvider(int|string $id, string $reason, User $adminUser, ?string $token = null): array
     {
-        return DB::transaction(function () use ($id, $reason, $adminUser, $token) {
+        $result = DB::transaction(function () use ($id, $reason, $adminUser, $token) {
             $profile = ProviderProfile::with('user')->findOrFail($id);
 
             $profile->update([
@@ -149,11 +162,23 @@ class AdminKycService
                 'rejected_at' => now()->toIso8601String(),
             ]);
 
-            return $this->formatProfile(
-                $profile->fresh(['businessType', 'user', 'approvedByUser']),
-                $token
-            );
+            $fresh = $profile->fresh(['businessType', 'user', 'approvedByUser']);
+
+            return [
+                'profile' => $fresh,
+                'formatted' => $this->formatProfile($fresh, $token),
+            ];
         });
+
+        try {
+            KycStatusUpdated::dispatch($result['profile'], 'rejected');
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát KycStatusUpdated (rejected): '.$e->getMessage());
+        }
+
+        app(TransactionalMailService::class)->sendProviderKycResult($result['profile'], false, $reason);
+
+        return $result['formatted'];
     }
 
     /**

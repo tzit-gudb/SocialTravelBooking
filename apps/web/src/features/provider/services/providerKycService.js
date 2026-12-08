@@ -84,6 +84,15 @@ export const providerKycService = {
   async fetchKycStatus() {
     return await apiClient.get("/provider/kyc/status");
   },
+
+  /**
+   * Lấy danh sách loại hình kinh doanh thực tế từ cơ sở dữ liệu
+   * GET /api/v1/public/business-types
+   */
+  async fetchBusinessTypes() {
+    const res = await apiClient.get("/public/business-types");
+    return Array.isArray(res?.data) ? res.data : [];
+  },
 };
 
 export default providerKycService;

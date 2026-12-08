@@ -4,14 +4,13 @@ import {
   Alert,
   BackHandler,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import * as FileSystem from "expo-file-system/legacy";
-import * as MediaLibrary from "expo-media-library";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import {
@@ -33,6 +32,7 @@ import { formatCurrencyVnd } from "../../explore/models/exploreModel";
 import CancelBookingModal from "../components/CancelBookingModal";
 import { formatCountdown, getHoldRemainingSeconds } from "../models/bookingModel";
 import bookingService from "../services/bookingService";
+import { downloadQrImage } from "../services/qrDownloadHelper";
 
 /**
  * Màn hình Thanh toán VietQR Sepay:
@@ -90,8 +90,11 @@ export default function SepayPaymentScreen({ navigation, route }) {
   }, [isPaid, goHome]);
 
   useEffect(() => {
+    if (Platform.OS === "web" || typeof BackHandler?.addEventListener !== "function") {
+      return undefined;
+    }
     const sub = BackHandler.addEventListener("hardwareBackPress", handleBackPress);
-    return () => sub.remove();
+    return () => sub?.remove?.();
   }, [handleBackPress]);
 
   const loadQrPayment = useCallback(async () => {
@@ -237,21 +240,9 @@ export default function SepayPaymentScreen({ navigation, route }) {
     if (!qrData?.qr_url || downloadingQr) return;
     setDownloadingQr(true);
     try {
-      const permission = await MediaLibrary.requestPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert(
-          "Cần quyền truy cập ảnh",
-          "Vui lòng cấp quyền lưu ảnh để tải mã VietQR về thư viện.",
-        );
-        return;
-      }
-
       const fileName = `sepay-qr-${qrData.transfer_content || Date.now()}.png`;
-      const targetUri = `${FileSystem.cacheDirectory}${fileName}`;
-      const downloaded = await FileSystem.downloadAsync(qrData.qr_url, targetUri);
-      await MediaLibrary.saveToLibraryAsync(downloaded.uri);
-
-      Alert.alert("Đã lưu ảnh QR", "Mã VietQR đã được lưu vào thư viện ảnh trên thiết bị.");
+      const result = await downloadQrImage(qrData.qr_url, fileName);
+      Alert.alert(result.title, result.message);
     } catch {
       Alert.alert("Không thể tải ảnh QR", "Vui lòng kiểm tra kết nối mạng và thử lại.");
     } finally {

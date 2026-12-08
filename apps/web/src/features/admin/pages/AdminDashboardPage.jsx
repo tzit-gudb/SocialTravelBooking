@@ -1,65 +1,55 @@
-import React, { useState, useEffect } from "react";
+import React from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
-import { useAuth } from "../../../hooks/useAuth";
+import { queryKeys } from "../../../lib/queryClient";
 import adminDashboardApi from "../services/adminDashboardApi";
 import AdminMetricChartCard from "../components/AdminMetricChartCard";
 import AdminPlatformBreakdownCard from "../components/AdminPlatformBreakdownCard";
 import { formatCurrencyVnd } from "../../provider/models/serviceFormModel";
+
+const EMPTY_OVERVIEW = {
+  kpis: {
+    pending_providers_count: 0,
+    approved_providers_count: 0,
+    pending_services_count: 0,
+    active_services_count: 0,
+    total_users_count: 0,
+    tourists_count: 0,
+    providers_count: 0,
+    total_bookings_count: 0,
+    confirmed_bookings_count: 0,
+    pending_bookings_count: 0,
+    cancelled_bookings_count: 0,
+    total_gmv: 0,
+    total_posts_count: 0,
+    pending_reports_count: 0,
+    active_coupons_count: 0,
+  },
+  service_breakdown: { tour: 0, hotel: 0, homestay: 0, vehicle: 0 },
+  charts: { gmv: null, bookings: null, users: null, posts: null },
+  recent_pending_providers: [],
+  recent_pending_services: [],
+  recent_bookings: [],
+};
 
 /**
  * Screen Orchestrator: Trang Tổng quan vận hành Admin (Route: /admin/dashboard)
  * Hiển thị KPI tổng thể, 4 biểu đồ biến động có bộ lọc Ngày/Tháng/Năm riêng, cơ cấu sàn và tác vụ gần đây.
  */
 export default function AdminDashboardPage() {
-  const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [isLoading, setIsLoading] = useState(true);
-  const [overview, setOverview] = useState({
-    kpis: {
-      pending_providers_count: 0,
-      approved_providers_count: 0,
-      pending_services_count: 0,
-      active_services_count: 0,
-      total_users_count: 0,
-      tourists_count: 0,
-      providers_count: 0,
-      total_bookings_count: 0,
-      confirmed_bookings_count: 0,
-      pending_bookings_count: 0,
-      cancelled_bookings_count: 0,
-      total_gmv: 0,
-      total_posts_count: 0,
-      pending_reports_count: 0,
-      active_coupons_count: 0,
+  const { data: overview = EMPTY_OVERVIEW, isLoading } = useQuery({
+    queryKey: queryKeys.adminDashboard(),
+    queryFn: async () => {
+      const res = await adminDashboardApi.getOverview();
+      return res?.data || EMPTY_OVERVIEW;
     },
-    service_breakdown: { tour: 0, hotel: 0, homestay: 0, vehicle: 0 },
-    charts: { gmv: null, bookings: null, users: null, posts: null },
-    recent_pending_providers: [],
-    recent_pending_services: [],
-    recent_bookings: [],
+    staleTime: 60 * 1000,
   });
-
-  useEffect(() => {
-    let mounted = true;
-    adminDashboardApi
-      .getOverview()
-      .then((res) => {
-        if (mounted && res?.data) {
-          setOverview(res.data);
-        }
-      })
-      .finally(() => {
-        if (mounted) setIsLoading(false);
-      });
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
 
   const kpis = overview.kpis || {};
   const charts = overview.charts || {};

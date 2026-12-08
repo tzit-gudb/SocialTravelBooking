@@ -1,12 +1,10 @@
-﻿import React, { useState } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
-import { ArrowRight, Sparkles, X } from "lucide-react-native";
+import React from "react";
+import { Pressable, StyleSheet, View } from "react-native";
+import { ArrowRight, Sparkles } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import { colors, radius, spacing, touchTarget } from "../../../theme/tokens";
 
-export default function AiPlannerBanner() {
-  const [modalVisible, setModalVisible] = useState(false);
-
+export default function AiPlannerBanner({ onPressOpenPlanner }) {
   return (
     <View style={styles.section}>
       <View style={styles.bannerCard}>
@@ -19,12 +17,12 @@ export default function AiPlannerBanner() {
 
         <AppText style={styles.headline}>Bạn chưa biết đi đâu? Hãy để chúng tôi giúp bạn</AppText>
         <AppText style={styles.description}>
-          Chỉ cần chọn ngân sách, số ngày và sở thích — AI sẽ tự động gợi ý lịch trình tối ưu kèm
-          chỗ ở và trải nghiệm phù hợp nhất.
+          Nhập điểm đến, ngân sách và số ngày — AI tự động tra cứu dịch vụ thật đang mở bán và gợi ý
+          lịch trình tối ưu kèm dự trù chi phí.
         </AppText>
 
         <Pressable
-          onPress={() => setModalVisible(true)}
+          onPress={onPressOpenPlanner}
           style={({ pressed }) => [styles.ctaBtn, pressed && { opacity: 0.9 }]}
           accessibilityRole="button"
         >
@@ -33,38 +31,6 @@ export default function AiPlannerBanner() {
           <ArrowRight size={16} color="#0B1320" />
         </Pressable>
       </View>
-
-      <Modal
-        visible={modalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setModalVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <View style={styles.modalIconCircle}>
-                <Sparkles size={20} color={colors.brandPrimary} />
-              </View>
-              <Pressable
-                onPress={() => setModalVisible(false)}
-                style={styles.closeBtn}
-                accessibilityLabel="Đóng"
-              >
-                <X size={20} color={colors.inkPrimary} />
-              </Pressable>
-            </View>
-            <AppText style={styles.modalTitle}>Tính năng AI đang được phát triển</AppText>
-            <AppText style={styles.modalDesc}>
-              Trợ lý tạo lịch trình du lịch thông minh bằng AI sẽ sớm có mặt trong bản cập nhật tới,
-              giúp bạn lập kế hoạch tự động từ điểm đến, ngân sách đến dịch vụ đặt chỗ.
-            </AppText>
-            <Pressable style={styles.modalConfirmBtn} onPress={() => setModalVisible(false)}>
-              <AppText style={styles.modalConfirmText}>Đã hiểu</AppText>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }

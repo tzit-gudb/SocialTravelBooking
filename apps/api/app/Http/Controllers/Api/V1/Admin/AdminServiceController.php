@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Enums\ServiceStatus;
+use App\Events\ServiceModerationUpdated;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\RejectServiceRequest;
 use App\Models\Service;
+use App\Services\TransactionalMailService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class AdminServiceController extends Controller
 {
@@ -149,6 +152,15 @@ class AdminServiceController extends Controller
             'rejection_reason' => null,
         ]);
 
+        $freshService = $service->fresh();
+        try {
+            ServiceModerationUpdated::dispatch($freshService, 'approved');
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát ServiceModerationUpdated (approved): '.$e->getMessage());
+        }
+
+        app(TransactionalMailService::class)->sendProviderServiceModerationResult($freshService, true);
+
         return response()->json([
             'success' => true,
             'message' => 'Đã phê duyệt dịch vụ hiển thị công khai.',
@@ -185,6 +197,19 @@ class AdminServiceController extends Controller
             'status' => ServiceStatus::Rejected->value,
             'rejection_reason' => $request->validated('rejection_reason'),
         ]);
+
+        $freshService = $service->fresh();
+        try {
+            ServiceModerationUpdated::dispatch($freshService, 'rejected');
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát ServiceModerationUpdated (rejected): '.$e->getMessage());
+        }
+
+        app(TransactionalMailService::class)->sendProviderServiceModerationResult(
+            $freshService,
+            false,
+            $request->validated('rejection_reason')
+        );
 
         return response()->json([
             'success' => true,

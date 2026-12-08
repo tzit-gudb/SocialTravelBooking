@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\Provider\AiTourController;
 use App\Http\Controllers\Api\V1\Provider\HotelRoomTypeController;
 use App\Http\Controllers\Api\V1\Provider\KycController;
 use App\Http\Controllers\Api\V1\Provider\ProviderBankAccountController;
@@ -85,4 +86,9 @@ Route::prefix('bookings')->group(function () {
 Route::prefix('reviews')->group(function () {
     Route::get('/', [ProviderReviewController::class, 'index']);
     Route::post('/{id}/reply', [ProviderReviewController::class, 'reply'])->whereNumber('id');
+});
+
+// ── Provider AI Tour Itinerary Generator (Gemini Structured Output) ──
+Route::prefix('ai')->group(function () {
+    Route::post('/generate-itinerary', [AiTourController::class, 'generateItinerary'])->middleware('throttle:10,60');
 });

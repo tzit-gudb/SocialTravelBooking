@@ -5,6 +5,7 @@ namespace App\Events;
 use App\Models\Booking;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
@@ -58,13 +59,13 @@ class BookingUpdated implements ShouldBroadcastNow
     public function broadcastOn(): array
     {
         $channels = [
-            new Channel('admin.bookings'),
-            new Channel("provider.{$this->providerId}.bookings"),
+            new PrivateChannel('admin.operations'),
+            new PrivateChannel("provider.{$this->providerId}"),
             new Channel("booking.{$this->bookingCode}"),
         ];
 
         if ($this->userId) {
-            $channels[] = new Channel("tourist.{$this->userId}.bookings");
+            $channels[] = new PrivateChannel("user.{$this->userId}");
         }
 
         return $channels;

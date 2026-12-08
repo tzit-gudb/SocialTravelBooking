@@ -1,0 +1,61 @@
+{
+	email {$ACME_EMAIL}
+}
+
+# 1. Tourist Mobile iOS PWA (app.<domain>)
+app.{$APP_DOMAIN} {
+	encode zstd gzip
+	root * /srv/app
+
+	@noCache {
+		path / /index.html /sw.js /manifest.json
+	}
+	header @noCache Cache-Control "no-cache, no-store, must-revalidate"
+
+	@immutable {
+		path /_expo/static/* /assets/*
+	}
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+	try_files {path} /index.html
+	file_server
+}
+
+# 2. Admin & Provider Web Portal (portal.<domain>)
+portal.{$APP_DOMAIN} {
+	encode zstd gzip
+	root * /srv/portal
+
+	@noCache {
+		path / /index.html
+	}
+	header @noCache Cache-Control "no-cache, no-store, must-revalidate"
+
+	@immutable {
+		path /assets/*
+	}
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+	try_files {path} /index.html
+	file_server
+}
+
+# 3. Laravel API + Reverb WebSocket over WSS port 443 (api.<domain>)
+api.{$APP_DOMAIN} {
+	encode zstd gzip
+
+	# Route Reverb WebSocket traffic cleanly over port 443 (no extra port 8080 exposed!)
+	@reverb {
+		path /app/* /apps/*
+	}
+	handle @reverb {
+		reverse_proxy reverb:8080
+	}
+
+	# Route all Laravel API & storage traffic to PHP-FPM
+	handle {
+		root * /var/www/html/public
+		php_fastcgi api:9000
+		file_server
+	}
+}

@@ -108,7 +108,7 @@ export default function ExploreHomeScreen({ navigation }) {
               onPressSeeAll={() => navigation.navigate("SocialApp")}
             />
 
-            <AiPlannerBanner />
+            <AiPlannerBanner onPressOpenPlanner={() => navigation.navigate("AiTripPlanner")} />
 
             <WhyChooseUsSection />
           </View>

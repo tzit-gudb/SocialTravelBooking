@@ -4,12 +4,14 @@ namespace App\Services;
 
 use App\Enums\ProviderStatus;
 use App\Enums\UserRole;
+use App\Events\KycStatusUpdated;
 use App\Models\BusinessType;
 use App\Models\ProviderProfile;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -31,7 +33,7 @@ class ProviderKycService
         array $data,
         array|UploadedFile|null $licenseFiles = null
     ): ProviderProfile {
-        return DB::transaction(function () use ($user, $data, $licenseFiles) {
+        $profile = DB::transaction(function () use ($user, $data, $licenseFiles) {
             $businessTypeId = $this->resolveBusinessTypeId($data);
 
             $existingProfile = ProviderProfile::where('user_id', $user->id)->first();
@@ -70,6 +72,14 @@ class ProviderKycService
 
             return $profile->load('businessType');
         });
+
+        try {
+            KycStatusUpdated::dispatch($profile, 'submitted');
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát KycStatusUpdated (submitted): '.$e->getMessage());
+        }
+
+        return $profile;
     }
 
     /**

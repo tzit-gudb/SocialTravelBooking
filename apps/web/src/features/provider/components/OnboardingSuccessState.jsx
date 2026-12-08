@@ -7,10 +7,15 @@ import { getBusinessTypeName } from "../models/providerOnboardingModel";
  * Trạng thái hiển thị sau khi hoàn tất gửi hồ sơ (Bước 3: Chờ xác nhận)
  * Hiển thị tóm tắt hồ sơ bao gồm Tên đơn vị, Người đại diện và tệp giấy phép đã đính kèm.
  */
-export default function OnboardingSuccessState({ formData, submissionInfo, onBackToAuth }) {
+export default function OnboardingSuccessState({
+  formData,
+  businessTypes = [],
+  submissionInfo,
+  onBackToAuth,
+}) {
   const referenceCode = submissionInfo?.referenceCode || "STB-PRV-202688";
   const submittedAt = submissionInfo?.submittedAt || "Hôm nay";
-  const businessTypeName = getBusinessTypeName(formData.business_type_id);
+  const businessTypeName = getBusinessTypeName(formData.business_type_id, businessTypes);
 
   const getAttachmentLabel = () => {
     const rawVal = formData.business_license_url;

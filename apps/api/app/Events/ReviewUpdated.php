@@ -5,11 +5,16 @@ namespace App\Events;
 use App\Models\Review;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
-use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
+use Illuminate\Broadcasting\PrivateChannel;
+use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class ReviewUpdated implements ShouldBroadcastNow
+/**
+ * Queued broadcast: non-blocking review updates and rating refreshes are
+ * processed asynchronously via the queue worker.
+ */
+class ReviewUpdated implements ShouldBroadcast
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
@@ -52,7 +57,7 @@ class ReviewUpdated implements ShouldBroadcastNow
         ];
 
         if ($this->providerId > 0) {
-            $channels[] = new Channel("provider.{$this->providerId}.reviews");
+            $channels[] = new PrivateChannel("provider.{$this->providerId}");
         }
 
         return $channels;

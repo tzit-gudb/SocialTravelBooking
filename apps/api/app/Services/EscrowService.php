@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Events\BookingUpdated;
+use App\Events\WalletBalanceUpdated;
 use App\Models\Booking;
 use App\Models\ProviderProfile;
 use App\Models\User;
@@ -40,6 +41,17 @@ class EscrowService
 
         $lockedWallet = Wallet::where('id', $wallet->id)->lockForUpdate()->firstOrFail();
         $lockedWallet->increment('locked_balance', $amount);
+        $lockedWallet->refresh();
+
+        $this->broadcastWalletSafely(
+            (int) $provider->id,
+            (float) $lockedWallet->balance,
+            (float) $lockedWallet->locked_balance,
+            $amount,
+            'escrow_locked',
+            $booking->booking_code,
+            "Tạm giữ cọc Escrow đơn {$booking->booking_code}"
+        );
     }
 
     /**
@@ -172,6 +184,20 @@ class EscrowService
     }
 
     /**
+     * Giải phóng tiền cọc từ locked_balance sang balance nếu chưa được giải ngân trước đó (idempotent).
+     * Dùng cho luồng Auto-Complete Checkout hoặc xử lý No-Show theo chính sách.
+     */
+    public function releaseDepositIfPending(Booking $booking, string $sourceNote): float
+    {
+        $provider = ProviderProfile::find($booking->provider_id);
+        if (! $provider || ! $provider->user_id) {
+            return 0.0;
+        }
+
+        return $this->releaseDepositToWallet($booking, (int) $provider->user_id, $sourceNote);
+    }
+
+    /**
      * Giải phóng tiền cọc từ locked_balance sang balance (idempotent theo booking_code).
      */
     private function releaseDepositToWallet(Booking $booking, int $providerUserId, string $sourceNote): float
@@ -222,7 +248,37 @@ class EscrowService
             'reference_id' => $booking->booking_code,
         ]);
 
+        $this->broadcastWalletSafely(
+            (int) $booking->provider_id,
+            $balanceAfter,
+            $nextLocked,
+            $amount,
+            'booking_payment',
+            $booking->booking_code,
+            "Giải phóng cọc Escrow đơn {$booking->booking_code}"
+        );
+
         return $amount;
+    }
+
+    private function broadcastWalletSafely(
+        int $providerId,
+        float $balance,
+        float $lockedBalance,
+        float $delta,
+        string $type,
+        ?string $referenceId,
+        ?string $note
+    ): void {
+        if ($providerId <= 0) {
+            return;
+        }
+
+        try {
+            WalletBalanceUpdated::dispatch($providerId, $balance, $lockedBalance, $delta, $type, $referenceId, $note);
+        } catch (\Throwable $e) {
+            Log::warning("Không thể phát WalletBalanceUpdated ({$type}): ".$e->getMessage());
+        }
     }
 
     /**

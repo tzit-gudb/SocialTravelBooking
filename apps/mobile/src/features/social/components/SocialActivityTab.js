@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Bell, Heart, MessageCircle, UserPlus } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
+import { mobileQueryKeys } from "../../../lib/queryClient";
 import { spacing } from "../../../theme/tokens";
 import { formatRelativeTime } from "../../explore/models/exploreModel";
 import socialService from "../services/socialService";
@@ -22,38 +24,126 @@ function getBadgeMeta(type) {
 
 /**
  * Tab Hoạt động (Footer #4): Danh sách thông báo tương tác cộng đồng.
+ * Sử dụng TanStack useInfiniteQuery (Cursor Pagination) + Optimistic UI khi đánh dấu đã đọc.
  */
 export default function SocialActivityTab({ onUnreadCountChange }) {
-  const [items, setItems] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const markedOnceRef = useRef(false);
 
-  const loadActivity = useCallback(
-    async (isRefresh = false) => {
-      if (isRefresh) setIsRefreshing(true);
-      else setIsLoading(true);
-      try {
-        const res = await socialService.getActivity();
-        setItems(res.items);
-        if (res.unreadCount > 0) {
-          await socialService.markActivityRead();
-          onUnreadCountChange?.(0);
-        }
-      } catch {
-        // Giữ state cũ
-      } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
+  const activityQuery = useInfiniteQuery({
+    queryKey: mobileQueryKeys.socialActivity(),
+    queryFn: ({ pageParam }) =>
+      socialService.getActivity({
+        pagination: "cursor",
+        perPage: 25,
+        cursor: pageParam || null,
+      }),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) =>
+      lastPage?.meta?.has_more && lastPage?.meta?.next_cursor
+        ? lastPage.meta.next_cursor
+        : undefined,
+    staleTime: 15 * 1000,
+  });
+
+  const markReadMutation = useMutation({
+    mutationFn: () => socialService.markActivityRead(),
+    onMutate: async () => {
+      const previous = queryClient.getQueryData(mobileQueryKeys.socialActivity());
+      onUnreadCountChange?.(0);
+      queryClient.setQueryData(mobileQueryKeys.socialActivity(), (old) => {
+        if (!old?.pages) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            unreadCount: 0,
+            items: (page.items || []).map((item) => ({ ...item, is_read: true })),
+          })),
+        };
+      });
+      return { previous };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(mobileQueryKeys.socialActivity(), context.previous);
+        const restoredUnread = context.previous.pages?.[0]?.unreadCount ?? 0;
+        onUnreadCountChange?.(restoredUnread);
       }
     },
-    [onUnreadCountChange],
-  );
+  });
+
+  const firstPageUnread = activityQuery.data?.pages?.[0]?.unreadCount ?? 0;
 
   useEffect(() => {
-    loadActivity();
-  }, [loadActivity]);
+    if (firstPageUnread > 0 && !markedOnceRef.current && !markReadMutation.isPending) {
+      markedOnceRef.current = true;
+      markReadMutation.mutate();
+    }
+  }, [firstPageUnread, markReadMutation]);
 
-  if (isLoading) {
+  const items = useMemo(() => {
+    const pages = activityQuery.data?.pages || [];
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const item of page?.items || []) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [activityQuery.data]);
+
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    markedOnceRef.current = false;
+    try {
+      await activityQuery.refetch();
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [activityQuery]);
+
+  const handleLoadMore = useCallback(() => {
+    if (activityQuery.hasNextPage && !activityQuery.isFetchingNextPage) {
+      activityQuery.fetchNextPage();
+    }
+  }, [activityQuery]);
+
+  const renderItem = useCallback(({ item }) => {
+    const { bg, Icon } = getBadgeMeta(item.type);
+    return (
+      <View style={[styles.row, !item.is_read && styles.rowUnread]}>
+        <View style={styles.avatarWrap}>
+          <SocialAvatar uri={item.actor?.avatar_url} name={item.actor?.display_name} size={44} />
+          <View style={[styles.typeBadge, { backgroundColor: bg }]}>
+            <Icon size={11} color="#FFFFFF" />
+          </View>
+        </View>
+
+        <View style={styles.body}>
+          <AppText style={styles.mainText}>
+            <AppText style={styles.actorName}>{item.actor?.display_name || "Du khách"}</AppText>{" "}
+            {item.action_text}
+          </AppText>
+          {item.preview ? (
+            <AppText style={styles.previewText} numberOfLines={2}>
+              “{item.preview}”
+            </AppText>
+          ) : null}
+          <AppText style={styles.timeText}>
+            @{item.actor?.username || "traveler"} · {formatRelativeTime(item.created_at)}
+          </AppText>
+        </View>
+      </View>
+    );
+  }, []);
+
+  if (activityQuery.isPending) {
     return (
       <View style={styles.loaderBox}>
         <ActivityIndicator color="#0F172A" />
@@ -72,43 +162,21 @@ export default function SocialActivityTab({ onUnreadCountChange }) {
         data={items}
         keyExtractor={(item) => String(item.id)}
         contentContainerStyle={styles.listContent}
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={() => loadActivity(true)} />
-        }
-        renderItem={({ item }) => {
-          const { bg, Icon } = getBadgeMeta(item.type);
-          return (
-            <View style={[styles.row, !item.is_read && styles.rowUnread]}>
-              <View style={styles.avatarWrap}>
-                <SocialAvatar
-                  uri={item.actor?.avatar_url}
-                  name={item.actor?.display_name}
-                  size={44}
-                />
-                <View style={[styles.typeBadge, { backgroundColor: bg }]}>
-                  <Icon size={11} color="#FFFFFF" />
-                </View>
-              </View>
-
-              <View style={styles.body}>
-                <AppText style={styles.mainText}>
-                  <AppText style={styles.actorName}>
-                    {item.actor?.display_name || "Du khách"}
-                  </AppText>{" "}
-                  {item.action_text}
-                </AppText>
-                {item.preview ? (
-                  <AppText style={styles.previewText} numberOfLines={2}>
-                    “{item.preview}”
-                  </AppText>
-                ) : null}
-                <AppText style={styles.timeText}>
-                  @{item.actor?.username || "traveler"} · {formatRelativeTime(item.created_at)}
-                </AppText>
-              </View>
+        windowSize={7}
+        maxToRenderPerBatch={10}
+        initialNumToRender={10}
+        removeClippedSubviews={true}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.4}
+        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />}
+        renderItem={renderItem}
+        ListFooterComponent={
+          activityQuery.isFetchingNextPage ? (
+            <View style={styles.footerLoader}>
+              <ActivityIndicator color="#0F172A" />
             </View>
-          );
-        }}
+          ) : null
+        }
         ListEmptyComponent={
           <View style={styles.emptyBox}>
             <View style={styles.emptyIcon}>
@@ -135,6 +203,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#FFFFFF",
+  },
+  footerLoader: {
+    paddingVertical: 16,
+    alignItems: "center",
   },
   sectionHeader: {
     paddingHorizontal: spacing.md,

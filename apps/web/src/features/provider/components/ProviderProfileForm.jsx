@@ -1,7 +1,6 @@
 import React from "react";
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
-import { BUSINESS_TYPES } from "../models/providerOnboardingModel";
 import LicenseFileUploader from "./LicenseFileUploader";
 
 /**
@@ -11,6 +10,10 @@ import LicenseFileUploader from "./LicenseFileUploader";
 export default function ProviderProfileForm({
   formData,
   setFormData,
+  businessTypes = [],
+  isLoadingBusinessTypes = false,
+  isBusinessTypesError = false,
+  onRetryBusinessTypes,
   fieldErrors = {},
   isSubmitting,
   onSubmit,
@@ -23,6 +26,13 @@ export default function ProviderProfileForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-6" noValidate>
+      {fieldErrors.form && (
+        <div className="p-4 rounded-lg text-sm font-medium flex items-start gap-3 bg-rose-50 text-status-danger border border-rose-200">
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+          <span>{fieldErrors.form}</span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Tên thương mại công ty / Cơ sở (business_name) */}
         <div>
@@ -90,16 +100,35 @@ export default function ProviderProfileForm({
             id="onboarding-business-type"
             value={formData.business_type_id}
             onChange={(e) => handleChange("business_type_id", e.target.value)}
-            className={`w-full px-3.5 py-2.5 rounded-lg border bg-surface-elevated text-base text-ink-primary outline-hidden focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-colors cursor-pointer ${
+            disabled={isLoadingBusinessTypes || businessTypes.length === 0}
+            className={`w-full px-3.5 py-2.5 rounded-lg border bg-surface-elevated text-base text-ink-primary outline-hidden focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
               fieldErrors.business_type_id ? "border-status-danger" : "border-border-subtle"
             }`}
           >
-            {BUSINESS_TYPES.map((type) => (
-              <option key={type.id} value={type.id}>
-                {type.name} ({type.group})
+            <option value="">
+              {isLoadingBusinessTypes
+                ? "Đang tải danh sách loại hình..."
+                : isBusinessTypesError
+                  ? "Không tải được danh sách loại hình"
+                  : "-- Chọn loại hình kinh doanh --"}
+            </option>
+            {businessTypes.map((item) => (
+              <option key={item.id} value={String(item.id)}>
+                {item.name}
+                {item.type ? ` (${item.type})` : ""}
               </option>
             ))}
           </select>
+          {isBusinessTypesError && (
+            <button
+              type="button"
+              onClick={() => onRetryBusinessTypes?.()}
+              className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-brand-primary hover:text-brand-hover cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Tải lại danh sách loại hình</span>
+            </button>
+          )}
           {fieldErrors.business_type_id && (
             <Typography variant="caption" className="text-status-danger mt-1 block">
               {fieldErrors.business_type_id}

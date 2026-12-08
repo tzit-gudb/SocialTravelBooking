@@ -172,4 +172,75 @@ class SocialFeedTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.profile.posts_count', 0);
     }
+
+    public function test_social_feed_and_activity_support_cursor_pagination(): void
+    {
+        $alice = $this->createTourist('cursor_alice');
+        $bob = $this->createTourist('cursor_bob');
+
+        Sanctum::actingAs($alice);
+        $this->postJson('/api/v1/social/profile', [
+            'username' => 'cursor_alice_'.strtolower(Str::random(5)),
+            'display_name' => 'Cursor Alice',
+        ])->assertCreated();
+
+        Sanctum::actingAs($bob);
+        $this->postJson('/api/v1/social/profile', [
+            'username' => 'cursor_bob_'.strtolower(Str::random(5)),
+            'display_name' => 'Cursor Bob',
+        ])->assertCreated();
+
+        Sanctum::actingAs($alice);
+        $createdIds = [];
+        for ($i = 1; $i <= 5; $i++) {
+            $res = $this->postJson('/api/v1/social/posts', [
+                'content' => "Cursor pagination post #{$i}",
+            ])->assertCreated();
+            $createdIds[] = (int) $res->json('data.id');
+        }
+
+        // Bob thích 3 bài để tạo 3 thông báo cho Alice
+        Sanctum::actingAs($bob);
+        foreach (array_slice($createdIds, 0, 3) as $pid) {
+            $this->postJson("/api/v1/social/posts/{$pid}/like")->assertOk();
+        }
+
+        // Duyệt trang 1 & trang 2 bằng cursor pagination trên Social Feed (tab=mine của Alice)
+        Sanctum::actingAs($alice);
+        $page1 = $this->getJson('/api/v1/social/posts?tab=mine&pagination=cursor&per_page=2')
+            ->assertOk()
+            ->assertJsonPath('meta.pagination', 'cursor')
+            ->assertJsonPath('meta.has_more', true);
+
+        $page1Ids = collect($page1->json('data'))->pluck('id')->all();
+        $nextCursor = $page1->json('meta.next_cursor');
+        $this->assertCount(2, $page1Ids);
+        $this->assertNotEmpty($nextCursor);
+
+        $page2 = $this->getJson('/api/v1/social/posts?tab=mine&pagination=cursor&per_page=2&cursor='.urlencode($nextCursor))
+            ->assertOk()
+            ->assertJsonPath('meta.pagination', 'cursor');
+
+        $page2Ids = collect($page2->json('data'))->pluck('id')->all();
+        $this->assertCount(2, $page2Ids);
+        $this->assertEmpty(array_intersect($page1Ids, $page2Ids), 'Cursor pagination không được trả trùng bài viết giữa các trang.');
+
+        // Duyệt thông báo Social Activity bằng cursor pagination
+        $act1 = $this->getJson('/api/v1/social/activity?pagination=cursor&per_page=2')
+            ->assertOk()
+            ->assertJsonPath('meta.pagination', 'cursor')
+            ->assertJsonPath('meta.has_more', true);
+
+        $act1Ids = collect($act1->json('data'))->pluck('id')->all();
+        $actCursor = $act1->json('meta.next_cursor');
+        $this->assertNotEmpty($actCursor);
+
+        $act2 = $this->getJson('/api/v1/social/activity?pagination=cursor&per_page=2&cursor='.urlencode($actCursor))
+            ->assertOk()
+            ->assertJsonPath('meta.pagination', 'cursor');
+
+        $act2Ids = collect($act2->json('data'))->pluck('id')->all();
+        $this->assertCount(1, $act2Ids);
+        $this->assertEmpty(array_intersect($act1Ids, $act2Ids));
+    }
 }

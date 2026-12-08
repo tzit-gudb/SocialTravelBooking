@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   BadgeCheck,
@@ -20,6 +21,7 @@ import AppText from "../../../components/common/AppText";
 import Skeleton from "../../../components/common/Skeleton";
 import { colors, radius, spacing, touchTarget } from "../../../theme/tokens";
 import { echo } from "../../../lib/echo";
+import { mobileQueryKeys } from "../../../lib/queryClient";
 import exploreService from "../services/exploreService";
 import {
   formatCurrencyVnd,
@@ -64,67 +66,75 @@ function formatSlotDate(isoDate) {
  */
 export default function ServiceDetailScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
 
   const initialPreview = route?.params?.tour || null;
   const serviceId = route?.params?.serviceId || initialPreview?.id;
 
-  const [service, setService] = useState(initialPreview);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState("");
   const [selectedRoomId, setSelectedRoomId] = useState(null);
   const [selectedDateId, setSelectedDateId] = useState(null);
   const [descExpanded, setDescExpanded] = useState(false);
 
-  const loadDetail = useCallback(async () => {
-    if (!serviceId) {
-      setErrorMsg("Không tìm thấy mã dịch vụ.");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setErrorMsg("");
-    try {
+  const detailQuery = useQuery({
+    queryKey: mobileQueryKeys.serviceDetail(serviceId),
+    queryFn: async () => {
       const res = await exploreService.fetchServiceDetail(serviceId);
-      const data = res?.data;
-      if (!data) {
-        setErrorMsg("Không thể tải thông tin dịch vụ.");
-      } else {
-        setService(data);
-        if (Array.isArray(data.room_types) && data.room_types.length > 0) {
-          setSelectedRoomId(data.room_types[0].id);
-        }
-        if (Array.isArray(data.availability) && data.availability.length > 0) {
-          const firstOpen = data.availability.find(
-            (slot) => Math.max(0, (slot.total_slots || 0) - (slot.booked_slots || 0)) > 0,
-          );
-          if (firstOpen) setSelectedDateId(firstOpen.id);
-        }
+      if (!res?.data) {
+        throw new Error("Không thể tải thông tin dịch vụ.");
       }
-    } catch (err) {
-      setErrorMsg(err?.response?.data?.message || "Không thể kết nối máy chủ. Vui lòng thử lại.");
-    } finally {
-      setLoading(false);
-    }
-  }, [serviceId]);
+      return res.data;
+    },
+    enabled: Boolean(serviceId),
+    placeholderData: initialPreview || undefined,
+    staleTime: 60 * 1000,
+  });
+
+  const service = detailQuery.data ?? initialPreview;
+  const loading = detailQuery.isPending && !service;
+  const errorMsg = !serviceId
+    ? "Không tìm thấy mã dịch vụ."
+    : detailQuery.error
+      ? detailQuery.error?.response?.data?.message ||
+        detailQuery.error?.message ||
+        "Không thể kết nối máy chủ. Vui lòng thử lại."
+      : "";
+
+  const loadDetail = () => detailQuery.refetch();
 
   useEffect(() => {
-    loadDetail();
-  }, [loadDetail]);
+    const data = detailQuery.data;
+    if (!data) return;
+    if (Array.isArray(data.room_types) && data.room_types.length > 0 && !selectedRoomId) {
+      setSelectedRoomId(data.room_types[0].id);
+    }
+    if (Array.isArray(data.availability) && data.availability.length > 0 && !selectedDateId) {
+      const firstOpen = data.availability.find(
+        (slot) => Math.max(0, (slot.total_slots || 0) - (slot.booked_slots || 0)) > 0,
+      );
+      if (firstOpen) setSelectedDateId(firstOpen.id);
+    }
+  }, [detailQuery.data, selectedRoomId, selectedDateId]);
 
   useEffect(() => {
     if (!serviceId) return undefined;
 
-    const channelName = `service.${serviceId}.reviews`;
-    const channel = echo.channel(channelName);
+    const reviewsChannelName = `service.${serviceId}.reviews`;
+    const availabilityChannelName = `service.${serviceId}.availability`;
+    const reviewsChannel = echo.channel(reviewsChannelName);
+    const availabilityChannel = echo.channel(availabilityChannelName);
 
-    channel.listen(".review.updated", () => {
-      loadDetail();
-    });
+    const refreshService = () => {
+      queryClient.invalidateQueries({ queryKey: mobileQueryKeys.serviceDetail(serviceId) });
+    };
+
+    reviewsChannel.listen(".review.updated", refreshService);
+    availabilityChannel.listen(".service.availability.updated", refreshService);
 
     return () => {
-      echo.leaveChannel(channelName);
+      echo.leaveChannel(reviewsChannelName);
+      echo.leaveChannel(availabilityChannelName);
     };
-  }, [serviceId, loadDetail]);
+  }, [serviceId, queryClient]);
 
   useEffect(() => {
     if (route?.params?.selectedRoomId) {

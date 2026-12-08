@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { memo, useEffect, useState } from "react";
 import { Image, Pressable, StyleSheet, View } from "react-native";
 import { Calendar, Clock, MapPin, ChevronRight, Star } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
@@ -12,7 +12,7 @@ import {
 } from "../models/bookingModel";
 import BookingStatusBadge from "./BookingStatusBadge";
 
-export default function BookingCard({ booking, onPress }) {
+function BookingCard({ booking, onPress }) {
   const service = booking?.service;
   const coverUrl = resolveMediaUrl(service?.cover_image);
 
@@ -290,3 +290,5 @@ const styles = StyleSheet.create({
     color: colors.brandPrimary,
   },
 });
+
+export default memo(BookingCard);

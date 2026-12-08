@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo } from "react";
 import { Alert, Image, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
 import {
   BadgeCheck,
@@ -18,7 +18,7 @@ import SocialAvatar from "./SocialAvatar";
 /**
  * Thẻ bài viết theo phong cách Threads / Instagram.
  */
-export default function SocialPostCard({
+function SocialPostCard({
   post,
   onToggleLike,
   onToggleSave,
@@ -398,3 +398,5 @@ const styles = StyleSheet.create({
     color: "#E11D48",
   },
 });
+
+export default memo(SocialPostCard);

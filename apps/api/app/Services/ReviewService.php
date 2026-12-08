@@ -159,10 +159,14 @@ class ReviewService
         $baseQuery = Review::query()
             ->whereHas('service', fn ($s) => $s->where('provider_id', $provider->id));
 
-        $totalAll = (clone $baseQuery)->count();
-        $unrepliedCount = (clone $baseQuery)->whereNull('provider_reply')->count();
-        $repliedCount = (clone $baseQuery)->whereNotNull('provider_reply')->count();
-        $avgRating = $totalAll > 0 ? round((float) (clone $baseQuery)->avg('rating'), 2) : 0.0;
+        $stats = (clone $baseQuery)
+            ->selectRaw('COUNT(*) AS total_all, SUM(CASE WHEN provider_reply IS NULL THEN 1 ELSE 0 END) AS unreplied_count, SUM(CASE WHEN provider_reply IS NOT NULL THEN 1 ELSE 0 END) AS replied_count, AVG(rating) AS avg_rating')
+            ->first();
+
+        $totalAll = (int) ($stats->total_all ?? 0);
+        $unrepliedCount = (int) ($stats->unreplied_count ?? 0);
+        $repliedCount = (int) ($stats->replied_count ?? 0);
+        $avgRating = $totalAll > 0 ? round((float) ($stats->avg_rating ?? 0), 2) : 0.0;
 
         $listQuery = (clone $baseQuery)
             ->with([

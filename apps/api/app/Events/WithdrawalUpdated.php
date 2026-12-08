@@ -5,6 +5,7 @@ namespace App\Events;
 use App\Models\WithdrawalRequest;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
@@ -65,8 +66,8 @@ class WithdrawalUpdated implements ShouldBroadcastNow
     public function broadcastOn(): array
     {
         return [
-            new Channel('admin.withdrawals'),
-            new Channel("provider.{$this->providerId}.wallet"),
+            new PrivateChannel('admin.operations'),
+            new PrivateChannel("provider.{$this->providerId}"),
         ];
     }
 

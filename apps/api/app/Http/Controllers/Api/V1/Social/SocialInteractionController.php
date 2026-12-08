@@ -101,7 +101,15 @@ class SocialInteractionController extends Controller
     {
         /** @var User $user */
         $user = $request->user() ?? $request->attributes->get('userModel');
-        $result = $this->socialService->listActivity($user, (int) $request->query('per_page', 25));
+        $result = $this->socialService->listActivity(
+            $user,
+            (int) $request->query('per_page', 25),
+            [
+                'cursor' => $request->query('cursor'),
+                'pagination' => $request->query('pagination'),
+                'page' => $request->query('page'),
+            ]
+        );
 
         return response()->json([
             'success' => true,

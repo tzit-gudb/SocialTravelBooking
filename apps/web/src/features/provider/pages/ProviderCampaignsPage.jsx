@@ -1,13 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  AlertCircle,
-  CalendarRange,
-  CheckCircle2,
-  Loader2,
-  Sparkles,
-  TrendingUp,
-} from "lucide-react";
+import { CalendarRange, CheckCircle2, Loader2, Sparkles, TrendingUp } from "lucide-react";
 import ProviderSidebar from "../components/ProviderSidebar";
+import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import providerCampaignApi from "../services/providerCampaignApi";
@@ -105,22 +99,12 @@ export default function ProviderCampaignsPage() {
       <ProviderSidebar serviceBadge={String(services.length || 0)} />
 
       <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto">
-        {toast && (
-          <div
-            className={`fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2 ${
-              toast.type === "error"
-                ? "bg-rose-950 text-white border-rose-800"
-                : "bg-slate-900 text-white border-slate-700"
-            }`}
-          >
-            {toast.type === "error" ? (
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            )}
-            <span>{toast.message}</span>
-          </div>
-        )}
+        <FloatingToast
+          open={Boolean(toast)}
+          tone={toast?.type === "error" ? "error" : "success"}
+          message={toast?.message || ""}
+          onClose={() => setToast(null)}
+        />
 
         <div className="space-y-6">
           <div>

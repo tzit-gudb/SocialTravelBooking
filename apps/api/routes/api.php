@@ -1,5 +1,7 @@
 <?php
 
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', function () {
@@ -12,6 +14,11 @@ Route::get('/health', function () {
 
 // API Version 1
 Route::prefix('v1')->group(function () {
+    // Private Channel Authorization cho Laravel Reverb/Echo bằng Bearer Token (Firebase JWT / Sanctum)
+    Route::post('/broadcasting/auth', function (Request $request) {
+        return Broadcast::auth($request);
+    })->middleware('firebase.auth');
+
     // Public & Auth routes: /api/v1/...
     Route::group([], base_path('routes/api/v1/public.php'));
 

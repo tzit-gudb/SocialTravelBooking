@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { Send, X } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
+import { echo } from "../../../lib/echo";
 import { spacing } from "../../../theme/tokens";
 import { formatRelativeTime } from "../../explore/models/exploreModel";
 import socialService from "../services/socialService";
@@ -37,6 +38,32 @@ export default function CommentsBottomSheet({ visible, post, myProfile, onClose,
       setText("");
     }
   }, [visible, post?.id, loadComments]);
+
+  // Lắng nghe bình luận & lượt thích realtime khi đang mở chi tiết bài viết
+  useEffect(() => {
+    if (!visible || !post?.id) return undefined;
+
+    const channelName = `post.${post.id}`;
+    const channel = echo.channel(channelName);
+
+    const handleInteraction = (payload) => {
+      if (payload?.action === "comment" && payload?.comment?.id) {
+        setComments((prev) => {
+          if (prev.some((c) => c.id === payload.comment.id)) return prev;
+          return [...prev, payload.comment];
+        });
+        if (typeof payload.comments_count === "number") {
+          onCommentAdded?.(post.id, payload.comments_count);
+        }
+      }
+    };
+
+    channel.listen(".post.interaction.updated", handleInteraction);
+
+    return () => {
+      echo.leaveChannel(channelName);
+    };
+  }, [visible, post?.id, onCommentAdded]);
 
   const handleSend = async () => {
     const trimmed = text.trim();

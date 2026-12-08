@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import AuthFooter from "../../../components/ui/AuthFooter";
+import FloatingToast from "../../../components/ui/FloatingToast";
 import OnboardingStepper from "../components/OnboardingStepper";
 import ProviderProfileForm from "../components/ProviderProfileForm";
 import OnboardingSuccessState from "../components/OnboardingSuccessState";
 import { useAuth } from "../../../hooks/useAuth";
+import { echo } from "../../../lib/echo";
 import providerKycService from "../services/providerKycService";
 import {
   INITIAL_PROVIDER_ONBOARDING_DATA,
@@ -20,6 +23,17 @@ export default function ProviderOnboardingPage() {
   const navigate = useNavigate();
   const { user, logout, refreshUser } = useAuth();
 
+  const {
+    data: businessTypes = [],
+    isLoading: isLoadingBusinessTypes,
+    isError: isBusinessTypesError,
+    refetch: refetchBusinessTypes,
+  } = useQuery({
+    queryKey: ["public", "business-types"],
+    queryFn: () => providerKycService.fetchBusinessTypes(),
+    staleTime: 1000 * 60 * 30,
+  });
+
   const [step, setStep] = useState(2); // 2: Hoàn thành hồ sơ, 3: Chờ xác nhận
   const [formData, setFormData] = useState(() => ({
     ...INITIAL_PROVIDER_ONBOARDING_DATA,
@@ -27,11 +41,26 @@ export default function ProviderOnboardingPage() {
     representative_name: user?.provider_profile?.representative_name || user?.name || "",
     phone: user?.provider_profile?.phone || "",
     address: user?.provider_profile?.address || "",
-    business_type_id: String(user?.provider_profile?.business_type_id || "1"),
+    business_type_id: user?.provider_profile?.business_type_id
+      ? String(user.provider_profile.business_type_id)
+      : "",
   }));
   const [submissionInfo, setSubmissionInfo] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  // Đảm bảo business_type_id đang chọn luôn khớp với danh sách thực tế từ DB
+  const normalizedBusinessTypeId =
+    !formData.business_type_id ||
+    businessTypes.length === 0 ||
+    businessTypes.some((item) => String(item.id) === String(formData.business_type_id))
+      ? formData.business_type_id
+      : "";
+  const effectiveFormData =
+    normalizedBusinessTypeId === formData.business_type_id
+      ? formData
+      : { ...formData, business_type_id: normalizedBusinessTypeId };
 
   // Tự động kiểm tra trạng thái KYC của Provider khi nạp trang
   useEffect(() => {
@@ -66,7 +95,9 @@ export default function ProviderOnboardingPage() {
               phone: data.profile.phone || prev.phone,
               address: data.profile.address || prev.address,
               description: data.profile.description || prev.description,
-              business_type_id: String(data.profile.business_type_id || prev.business_type_id),
+              business_type_id: data.profile.business_type_id
+                ? String(data.profile.business_type_id)
+                : prev.business_type_id,
               business_license_url: data.profile.business_license_url || prev.business_license_url,
             }));
           }
@@ -80,6 +111,33 @@ export default function ProviderOnboardingPage() {
       isMounted = false;
     };
   }, [navigate]);
+
+  // Lắng nghe kênh riêng tư của User: ngay khi Admin duyệt KYC, tự mở khóa quyền & chuyển thẳng vào Dashboard không cần F5
+  useEffect(() => {
+    if (!user?.id) return undefined;
+
+    const channel = echo.private(`user.${user.id}`);
+    const handleKycStatus = async (payload) => {
+      if (payload?.status === "approved") {
+        try {
+          await refreshUser?.();
+        } finally {
+          navigate("/provider/dashboard", { replace: true });
+        }
+      } else if (payload?.status === "rejected") {
+        setStep(2);
+        setFieldErrors({
+          form: payload?.rejection_reason || "Hồ sơ KYC chưa đạt yêu cầu, vui lòng cập nhật lại.",
+        });
+      }
+    };
+
+    channel.listen(".kyc.status.updated", handleKycStatus);
+
+    return () => {
+      channel.stopListening(".kyc.status.updated", handleKycStatus);
+    };
+  }, [user?.id, refreshUser, navigate]);
 
   const resetFeedback = () => {
     if (Object.keys(fieldErrors).length > 0) setFieldErrors({});
@@ -102,7 +160,7 @@ export default function ProviderOnboardingPage() {
     e.preventDefault();
     resetFeedback();
 
-    const { isValid, errors } = validateProviderOnboarding(formData);
+    const { isValid, errors } = validateProviderOnboarding(effectiveFormData);
     if (!isValid) {
       setFieldErrors(errors);
       return;
@@ -110,7 +168,7 @@ export default function ProviderOnboardingPage() {
 
     setIsSubmitting(true);
     try {
-      const response = await providerKycService.submitKyc(formData);
+      const response = await providerKycService.submitKyc(effectiveFormData);
       await refreshUser?.();
 
       const profile = response?.data?.provider_profile;
@@ -130,7 +188,11 @@ export default function ProviderOnboardingPage() {
       if (err.errors) {
         setFieldErrors(err.errors);
       } else {
-        alert(err.message || "Không thể nộp hồ sơ xét duyệt. Vui lòng thử lại sau.");
+        setToast({
+          tone: "error",
+          title: "Không thể nộp hồ sơ xét duyệt",
+          message: err.message || "Vui lòng thử lại sau.",
+        });
       }
     } finally {
       setIsSubmitting(false);
@@ -186,8 +248,12 @@ export default function ProviderOnboardingPage() {
               </div>
 
               <ProviderProfileForm
-                formData={formData}
+                formData={effectiveFormData}
                 setFormData={setFormData}
+                businessTypes={businessTypes}
+                isLoadingBusinessTypes={isLoadingBusinessTypes}
+                isBusinessTypesError={isBusinessTypesError}
+                onRetryBusinessTypes={refetchBusinessTypes}
                 fieldErrors={fieldErrors}
                 isSubmitting={isSubmitting}
                 onSubmit={handleSubmit}
@@ -196,7 +262,8 @@ export default function ProviderOnboardingPage() {
             </div>
           ) : (
             <OnboardingSuccessState
-              formData={formData}
+              formData={effectiveFormData}
+              businessTypes={businessTypes}
               submissionInfo={submissionInfo}
               onBackToAuth={handleBackToLogin}
             />
@@ -205,6 +272,14 @@ export default function ProviderOnboardingPage() {
       </div>
 
       <AuthFooter />
+
+      <FloatingToast
+        open={Boolean(toast)}
+        tone={toast?.tone}
+        title={toast?.title}
+        message={toast?.message}
+        onClose={() => setToast(null)}
+      />
     </div>
   );
 }

@@ -13,30 +13,45 @@ use App\Models\HolidayCampaign;
 use App\Models\Location;
 use App\Models\ServiceInclusion;
 use App\Models\ServicePolicy;
+use App\Services\AppCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CatalogController extends Controller
 {
+    private const CATALOG_TTL = 1800;
+
+    private const CAMPAIGN_TTL = 300;
+
     /**
      * Lấy danh sách danh mục dịch vụ du lịch (hỗ trợ lọc theo ?type=hotel|homestay|tour|vehicle|train).
      */
     public function categories(Request $request): JsonResponse
     {
         $type = trim((string) $request->query('type', ''));
+        $cacheKey = 'type:'.($type !== '' ? $type : 'all');
 
-        $query = Category::query()->orderBy('id');
+        $data = AppCacheService::remember(
+            AppCacheService::NS_CATALOG_CATEGORIES,
+            $cacheKey,
+            self::CATALOG_TTL,
+            function () use ($type) {
+                $query = Category::query()->orderBy('id');
 
-        if ($type !== '') {
-            $query->where(function ($sub) use ($type) {
-                $sub->whereJsonContains('applicable_types', $type)
-                    ->orWhereJsonLength('applicable_types', 0);
-            });
-        }
+                if ($type !== '') {
+                    $query->where(function ($sub) use ($type) {
+                        $sub->whereJsonContains('applicable_types', $type)
+                            ->orWhereJsonLength('applicable_types', 0);
+                    });
+                }
+
+                return $query->get()->toArray();
+            }
+        );
 
         return response()->json([
             'success' => true,
-            'data' => $query->get(),
+            'data' => $data,
         ]);
     }
 
@@ -45,22 +60,34 @@ class CatalogController extends Controller
      */
     public function locations(Request $request): JsonResponse
     {
-        $query = Location::query()
-            ->with('parent:id,name')
-            ->withCount([
-                'services as active_services_count' => fn ($q) => $q->where('status', ServiceStatus::Active->value),
-            ])
-            ->orderByDesc('is_popular')
-            ->orderByDesc('active_services_count')
-            ->orderBy('name');
+        $isPopular = $request->boolean('popular');
+        $cacheKey = $isPopular ? 'popular:1' : 'popular:0';
 
-        if ($request->boolean('popular')) {
-            $query->where('is_popular', true);
-        }
+        $data = AppCacheService::remember(
+            AppCacheService::NS_CATALOG_LOCATIONS,
+            $cacheKey,
+            self::CATALOG_TTL,
+            function () use ($isPopular) {
+                $query = Location::query()
+                    ->with('parent:id,name')
+                    ->withCount([
+                        'services as active_services_count' => fn ($q) => $q->where('status', ServiceStatus::Active->value),
+                    ])
+                    ->orderByDesc('is_popular')
+                    ->orderByDesc('active_services_count')
+                    ->orderBy('name');
+
+                if ($isPopular) {
+                    $query->where('is_popular', true);
+                }
+
+                return $query->get()->toArray();
+            }
+        );
 
         return response()->json([
             'success' => true,
-            'data' => $query->get(),
+            'data' => $data,
         ]);
     }
 
@@ -69,10 +96,16 @@ class CatalogController extends Controller
      */
     public function businessTypes(): JsonResponse
     {
-        $businessTypes = BusinessType::query()
-            ->orderBy('type')
-            ->orderBy('id')
-            ->get();
+        $businessTypes = AppCacheService::remember(
+            AppCacheService::NS_CATALOG_BUSINESS_TYPES,
+            'all',
+            self::CATALOG_TTL,
+            fn () => BusinessType::query()
+                ->orderBy('type')
+                ->orderBy('id')
+                ->get()
+                ->toArray()
+        );
 
         return response()->json([
             'success' => true,
@@ -87,23 +120,33 @@ class CatalogController extends Controller
     {
         $scope = trim((string) $request->query('scope', ''));
         $type = trim((string) $request->query('type', ''));
+        $cacheKey = "scope:{$scope}:type:{$type}";
 
-        $query = Amenity::query()
-            ->where('is_active', true)
-            ->orderBy('sort_order')
-            ->orderBy('name');
+        $data = AppCacheService::remember(
+            AppCacheService::NS_CATALOG_AMENITIES,
+            $cacheKey,
+            self::CATALOG_TTL,
+            function () use ($scope, $type) {
+                $query = Amenity::query()
+                    ->where('is_active', true)
+                    ->orderBy('sort_order')
+                    ->orderBy('name');
 
-        if ($scope !== '' && in_array($scope, ['service', 'room'], true)) {
-            $query->where('scope', $scope);
-        }
+                if ($scope !== '' && in_array($scope, ['service', 'room'], true)) {
+                    $query->where('scope', $scope);
+                }
 
-        if ($type !== '') {
-            $query->whereJsonContains('applicable_types', $type);
-        }
+                if ($type !== '') {
+                    $query->whereJsonContains('applicable_types', $type);
+                }
+
+                return $query->get()->toArray();
+            }
+        );
 
         return response()->json([
             'success' => true,
-            'data' => $query->get(),
+            'data' => $data,
         ]);
     }
 
@@ -114,23 +157,33 @@ class CatalogController extends Controller
     {
         $kind = trim((string) $request->query('kind', ''));
         $type = trim((string) $request->query('type', ''));
+        $cacheKey = "kind:{$kind}:type:{$type}";
 
-        $query = ServiceInclusion::query()
-            ->where('is_active', true)
-            ->orderBy('sort_order')
-            ->orderBy('name');
+        $data = AppCacheService::remember(
+            AppCacheService::NS_CATALOG_INCLUSIONS,
+            $cacheKey,
+            self::CATALOG_TTL,
+            function () use ($kind, $type) {
+                $query = ServiceInclusion::query()
+                    ->where('is_active', true)
+                    ->orderBy('sort_order')
+                    ->orderBy('name');
 
-        if ($kind !== '' && in_array($kind, ['include', 'exclude'], true)) {
-            $query->where('kind', $kind);
-        }
+                if ($kind !== '' && in_array($kind, ['include', 'exclude'], true)) {
+                    $query->where('kind', $kind);
+                }
 
-        if ($type !== '') {
-            $query->whereJsonContains('applicable_types', $type);
-        }
+                if ($type !== '') {
+                    $query->whereJsonContains('applicable_types', $type);
+                }
+
+                return $query->get()->toArray();
+            }
+        );
 
         return response()->json([
             'success' => true,
-            'data' => $query->get(),
+            'data' => $data,
         ]);
     }
 
@@ -141,23 +194,33 @@ class CatalogController extends Controller
     {
         $category = trim((string) $request->query('category', ''));
         $type = trim((string) $request->query('type', ''));
+        $cacheKey = "cat:{$category}:type:{$type}";
 
-        $query = ServicePolicy::query()
-            ->where('is_active', true)
-            ->orderBy('sort_order')
-            ->orderBy('name');
+        $data = AppCacheService::remember(
+            AppCacheService::NS_CATALOG_POLICIES,
+            $cacheKey,
+            self::CATALOG_TTL,
+            function () use ($category, $type) {
+                $query = ServicePolicy::query()
+                    ->where('is_active', true)
+                    ->orderBy('sort_order')
+                    ->orderBy('name');
 
-        if ($category !== '' && in_array($category, ['payment', 'cancellation', 'checkin', 'rules'], true)) {
-            $query->where('category', $category);
-        }
+                if ($category !== '' && in_array($category, ['payment', 'cancellation', 'checkin', 'rules'], true)) {
+                    $query->where('category', $category);
+                }
 
-        if ($type !== '') {
-            $query->whereJsonContains('applicable_types', $type);
-        }
+                if ($type !== '') {
+                    $query->whereJsonContains('applicable_types', $type);
+                }
+
+                return $query->get()->toArray();
+            }
+        );
 
         return response()->json([
             'success' => true,
-            'data' => $query->get(),
+            'data' => $data,
         ]);
     }
 
@@ -166,12 +229,18 @@ class CatalogController extends Controller
      */
     public function campaigns(): JsonResponse
     {
-        $campaigns = HolidayCampaign::query()
-            ->where('status', 'active')
-            ->where('ends_at', '>=', now())
-            ->orderByDesc('priority')
-            ->orderBy('starts_at')
-            ->get();
+        $campaigns = AppCacheService::remember(
+            AppCacheService::NS_CATALOG_CAMPAIGNS,
+            'active',
+            self::CAMPAIGN_TTL,
+            fn () => HolidayCampaign::query()
+                ->where('status', 'active')
+                ->where('ends_at', '>=', now())
+                ->orderByDesc('priority')
+                ->orderBy('starts_at')
+                ->get()
+                ->toArray()
+        );
 
         return response()->json([
             'success' => true,

@@ -1,19 +1,24 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckCircle2, AlertCircle } from "lucide-react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
+import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import AdminUsersTable from "../components/AdminUsersTable";
 import UserDetailModal from "../components/UserDetailModal";
 import UserBanDialog from "../components/UserBanDialog";
 import adminUserApi from "../services/adminUserApi";
+
+const DEFAULT_COUNTS = { all: 0, provider: 0, tourist: 0, active: 0, banned: 0 };
 
 /**
  * Screen Orchestrator: Trang Quản lý Tài khoản Người dùng (Route: /admin/users)
  * Chỉ quản lý 2 vai trò: Nhà cung cấp (provider) và Khách du lịch (tourist).
  */
 export default function AdminUsersPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const roleFilter = searchParams.get("role") || "all";
   const statusFilter = searchParams.get("status") || "all";
@@ -21,9 +26,6 @@ export default function AdminUsersPage() {
     searchParams,
     setSearchParams,
   );
-
-  const [users, setUsers] = useState([]);
-  const [counts, setCounts] = useState({ all: 0, provider: 0, tourist: 0, active: 0, banned: 0 });
 
   useEffect(() => {
     if (!searchParams.has("role") || !searchParams.has("status")) {
@@ -51,9 +53,7 @@ export default function AdminUsersPage() {
     );
   };
 
-  const [isLoading, setIsLoading] = useState(true);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [toast, setToast] = useState(null);
 
   const [detailUser, setDetailUser] = useState(null);
@@ -64,26 +64,43 @@ export default function AdminUsersPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const loadUsers = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await adminUserApi.listUsers({
+  const { data: usersResponse, isLoading } = useQuery({
+    queryKey: queryKeys.adminUsers({ role: roleFilter, status: statusFilter, q: searchQuery }),
+    queryFn: () =>
+      adminUserApi.listUsers({
         role: roleFilter,
         status: statusFilter,
         q: searchQuery,
-      });
-      setUsers(res?.data || []);
-      if (res?.counts) setCounts(res.counts);
-    } catch (err) {
-      showToast("error", err?.message || "Không thể tải danh sách tài khoản.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [roleFilter, statusFilter, searchQuery]);
+      }),
+    placeholderData: keepPreviousData,
+  });
 
-  useEffect(() => {
-    loadUsers();
-  }, [loadUsers]);
+  const users = usersResponse?.data || [];
+  const counts = usersResponse?.counts || DEFAULT_COUNTS;
+
+  const statusMutation = useMutation({
+    mutationFn: ({ userId, payload }) => adminUserApi.updateUserStatus(userId, payload),
+    onSuccess: (res, variables) => {
+      const fallbackMsg =
+        variables.payload.status === "banned"
+          ? "Đã khóa tài khoản thành công."
+          : "Đã mở khóa tài khoản thành công.";
+      showToast("success", res?.message || fallbackMsg);
+      setBanTarget(null);
+      setDetailUser(null);
+      queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    },
+    onError: (err, variables) => {
+      const fallbackErr =
+        variables.payload.status === "banned"
+          ? "Không thể khóa tài khoản."
+          : "Không thể mở khóa tài khoản.";
+      showToast("error", err?.message || fallbackErr);
+    },
+  });
+
+  const isSubmitting = statusMutation.isPending;
 
   const handleViewDetail = async (userSummary) => {
     setDetailUser(userSummary);
@@ -98,53 +115,22 @@ export default function AdminUsersPage() {
     }
   };
 
-  const handleConfirmBan = async (userId, reason) => {
-    setIsSubmitting(true);
-    try {
-      const res = await adminUserApi.updateUserStatus(userId, { status: "banned", reason });
-      showToast("success", res?.message || "Đã khóa tài khoản thành công.");
-      setBanTarget(null);
-      setDetailUser(null);
-      await loadUsers();
-    } catch (err) {
-      showToast("error", err?.message || "Không thể khóa tài khoản.");
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleConfirmBan = (userId, reason) => {
+    statusMutation.mutate({ userId, payload: { status: "banned", reason } });
   };
 
-  const handleUnban = async (userId) => {
-    setIsSubmitting(true);
-    try {
-      const res = await adminUserApi.updateUserStatus(userId, { status: "active" });
-      showToast("success", res?.message || "Đã mở khóa tài khoản thành công.");
-      setDetailUser(null);
-      await loadUsers();
-    } catch (err) {
-      showToast("error", err?.message || "Không thể mở khóa tài khoản.");
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleUnban = (userId) => {
+    statusMutation.mutate({ userId, payload: { status: "active" } });
   };
 
   return (
     <AdminLayout>
-      {toast && (
-        <div
-          className={`fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2 ${
-            toast.type === "error"
-              ? "bg-rose-950 text-white border-rose-800"
-              : "bg-slate-900 text-white border-slate-700"
-          }`}
-        >
-          {toast.type === "error" ? (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          )}
-          <span>{toast.message}</span>
-        </div>
-      )}
+      <FloatingToast
+        open={Boolean(toast)}
+        tone={toast?.type === "error" ? "error" : "success"}
+        message={toast?.message || ""}
+        onClose={() => setToast(null)}
+      />
 
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import providerProfileService from "../services/providerProfileService";
-import { BUSINESS_TYPES as FALLBACK_BUSINESS_TYPES } from "../models/providerOnboardingModel";
 
 const VN_PHONE_REGEX = /(84|0[3|5|7|8|9])+([0-9]{8})\b/;
 
@@ -11,13 +11,11 @@ const VN_PHONE_REGEX = /(84|0[3|5|7|8|9])+([0-9]{8})\b/;
  * Nhận dữ liệu qua props, phát sự kiện onSubmit ngược lên Orchestrator (Props Down, Events Up)
  */
 export default function ProviderInfoForm({ user, isSubmitting, onSubmit, feedback }) {
-  const [businessTypes, setBusinessTypes] = useState(
-    FALLBACK_BUSINESS_TYPES.map((item) => ({
-      id: item.id,
-      type: item.group,
-      name: item.name,
-    })),
-  );
+  const { data: businessTypes = [], isLoading: isLoadingBusinessTypes } = useQuery({
+    queryKey: ["public", "business-types"],
+    queryFn: () => providerProfileService.fetchBusinessTypes(),
+    staleTime: 1000 * 60 * 30,
+  });
 
   const [formData, setFormData] = useState({
     representative_name: "",
@@ -29,14 +27,6 @@ export default function ProviderInfoForm({ user, isSubmitting, onSubmit, feedbac
   });
 
   const [fieldError, setFieldError] = useState("");
-
-  useEffect(() => {
-    providerProfileService.fetchBusinessTypes().then((list) => {
-      if (Array.isArray(list) && list.length > 0) {
-        setBusinessTypes(list);
-      }
-    });
-  }, []);
 
   // Đồng bộ dữ liệu khi user thay đổi
   useEffect(() => {
@@ -161,12 +151,18 @@ export default function ProviderInfoForm({ user, isSubmitting, onSubmit, feedbac
             name="business_type_id"
             value={formData.business_type_id}
             onChange={handleChange}
-            className="w-full px-3.5 py-2.5 rounded-lg border border-border-subtle bg-surface-elevated text-sm text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary cursor-pointer"
+            disabled={isLoadingBusinessTypes || businessTypes.length === 0}
+            className="w-full px-3.5 py-2.5 rounded-lg border border-border-subtle bg-surface-elevated text-sm text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            <option value="">-- Chọn loại hình kinh doanh --</option>
+            <option value="">
+              {isLoadingBusinessTypes
+                ? "Đang tải danh sách loại hình..."
+                : "-- Chọn loại hình kinh doanh --"}
+            </option>
             {businessTypes.map((item) => (
               <option key={item.id} value={String(item.id)}>
-                {item.name} ({item.type})
+                {item.name}
+                {item.type ? ` (${item.type})` : ""}
               </option>
             ))}
           </select>

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\ProviderStatus;
 use App\Enums\ServiceStatus;
 use App\Events\BookingUpdated;
+use App\Events\ServiceAvailabilityUpdated;
 use App\Models\Booking;
 use App\Models\Coupon;
 use App\Models\HotelRoomType;
@@ -82,6 +83,7 @@ class BookingService
 
             if ($expiredBooking) {
                 $this->broadcastBookingUpdatedSafely($expiredBooking, 'cancelled');
+                app(TransactionalMailService::class)->sendBookingCancelled($expiredBooking, 'expired');
             }
         }
 
@@ -96,7 +98,6 @@ class BookingService
     public function preview(?User $user, array $data): array
     {
         $serviceId = (int) $data['service_id'];
-        $this->expireStaleHolds($serviceId);
 
         $service = $this->loadBookableService($serviceId);
         $startDate = Carbon::parse($data['start_date'])->startOfDay();
@@ -161,7 +162,6 @@ class BookingService
     public function createBooking(?User $user, array $data): Booking
     {
         $serviceId = (int) $data['service_id'];
-        $this->expireStaleHolds($serviceId);
 
         $booking = DB::transaction(function () use ($user, $data, $serviceId) {
             $service = $this->loadBookableService($serviceId);
@@ -297,6 +297,10 @@ class BookingService
 
         $this->broadcastBookingUpdatedSafely($booking, 'created');
 
+        if ($booking->status === 'confirmed') {
+            app(TransactionalMailService::class)->sendBookingConfirmedTicket($booking);
+        }
+
         return $booking;
     }
 
@@ -336,6 +340,7 @@ class BookingService
         });
 
         $this->broadcastBookingUpdatedSafely($cancelled, 'cancelled');
+        app(TransactionalMailService::class)->sendBookingCancelled($cancelled, 'user_cancelled');
 
         return $cancelled;
     }
@@ -376,6 +381,8 @@ class BookingService
 
     /**
      * Nhà cung cấp dịch vụ xác nhận hoàn thành chuyến đi / trả phòng -> Chuyển đơn sang completed.
+     * Nếu khách trả phòng / trả xe sớm hơn end_date dự kiến (Early Checkout), tự động giải phóng
+     * các ngày còn dư trong service_availability để mở bán lại ngay lập tức.
      */
     public function completeBookingByProvider(ProviderProfile $provider, Booking $booking): Booking
     {
@@ -387,7 +394,7 @@ class BookingService
             $locked = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
 
             if ($locked->status === 'completed') {
-                return $locked->fresh();
+                return $locked->fresh(['service:id,name,type', 'roomType:id,name']);
             }
 
             if ($locked->status !== 'checked_in') {
@@ -396,10 +403,20 @@ class BookingService
                 ]);
             }
 
+            $now = now();
+            $this->releaseEarlyCheckoutInventoryIfNeeded($locked, $now);
+
             $locked->update([
                 'status' => 'completed',
-                'checkout_requested_at' => $locked->checkout_requested_at ?? now(),
+                'checkout_requested_at' => $locked->checkout_requested_at ?? $now,
+                'actual_checkout_at' => $now,
+                'completed_at' => $now,
             ]);
+
+            app(EscrowService::class)->releaseDepositIfPending(
+                $locked,
+                'Nhà cung cấp xác nhận hoàn thành chuyến đi'
+            );
 
             return $locked->fresh(['service:id,name,type', 'roomType:id,name']);
         });
@@ -407,6 +424,169 @@ class BookingService
         $this->broadcastBookingUpdatedSafely($completed, 'completed');
 
         return $completed;
+    }
+
+    /**
+     * Tự động hoàn thành các đơn checked_in quá hạn trả phòng/trả xe (+ grace period)
+     * hoặc khách đã yêu cầu checkout quá timeout mà Provider chưa xác nhận.
+     */
+    public function autoCompleteOverdueCheckouts(int $graceHours = 2, int $requestedTimeoutHours = 4): int
+    {
+        $now = now();
+
+        $candidates = Booking::query()
+            ->where('status', 'checked_in')
+            ->with(['service:id,type,category_id', 'service.category:id,slug', 'service.policies:id,name,slug,category,rule_key,rule_config'])
+            ->get();
+
+        $completedCount = 0;
+
+        foreach ($candidates as $candidate) {
+            $isRequestedOverdue = $candidate->checkout_requested_at !== null
+                && $candidate->checkout_requested_at->lessThanOrEqualTo($now->copy()->subHours($requestedTimeoutHours));
+
+            $isScheduleOverdue = false;
+            $targetDate = ($candidate->end_date ?? $candidate->start_date)?->format('Y-m-d');
+            if ($targetDate) {
+                $policyRules = $candidate->service ? $this->extractPolicyRules($candidate->service) : [];
+                $defaultCheckoutTime = in_array($candidate->service?->type, ['hotel', 'homestay'], true)
+                    ? '12:00'
+                    : '18:00';
+                $checkoutTime = (string) ($policyRules['checkout_time'] ?? $defaultCheckoutTime);
+                if (! preg_match('/^\d{2}:\d{2}$/', $checkoutTime)) {
+                    $checkoutTime = $defaultCheckoutTime;
+                }
+
+                $deadline = Carbon::parse("{$targetDate} {$checkoutTime}")->addHours($graceHours);
+                $isScheduleOverdue = $now->greaterThanOrEqualTo($deadline);
+            }
+
+            if (! $isRequestedOverdue && ! $isScheduleOverdue) {
+                continue;
+            }
+
+            $completedBooking = DB::transaction(function () use ($candidate, $now, &$completedCount) {
+                $locked = Booking::where('id', $candidate->id)->lockForUpdate()->first();
+                if (! $locked || $locked->status !== 'checked_in') {
+                    return null;
+                }
+
+                $this->releaseEarlyCheckoutInventoryIfNeeded($locked, $now);
+
+                $locked->update([
+                    'status' => 'completed',
+                    'checkout_requested_at' => $locked->checkout_requested_at ?? $now,
+                    'actual_checkout_at' => $now,
+                    'completed_at' => $now,
+                ]);
+
+                app(EscrowService::class)->releaseDepositIfPending(
+                    $locked,
+                    'Hệ thống tự động hoàn thành sau hạn check-out'
+                );
+
+                $completedCount++;
+
+                return $locked->fresh();
+            });
+
+            if ($completedBooking) {
+                $this->broadcastBookingUpdatedSafely($completedBooking, 'completed');
+            }
+        }
+
+        return $completedCount;
+    }
+
+    /**
+     * Tự động đánh dấu No-Show cho các đơn confirmed đã qua toàn bộ ngày sử dụng nhưng khách không check-in.
+     * Áp dụng chính sách giải ngân tiền cọc phạt (nếu có) và giải phóng slot tồn kho.
+     */
+    public function processNoShowBookings(): int
+    {
+        $now = now();
+        $today = $now->copy()->startOfDay();
+
+        $candidates = Booking::query()
+            ->where('status', 'confirmed')
+            ->whereNull('checked_in_at')
+            ->where(function ($query) use ($today) {
+                $query->where(function ($sub) use ($today) {
+                    $sub->whereNotNull('end_date')
+                        ->whereDate('end_date', '<', $today);
+                })->orWhere(function ($sub) use ($today) {
+                    $sub->whereNull('end_date')
+                        ->whereDate('start_date', '<', $today);
+                });
+            })
+            ->pluck('id');
+
+        if ($candidates->isEmpty()) {
+            return 0;
+        }
+
+        $processedCount = 0;
+
+        foreach ($candidates as $bookingId) {
+            $noShowBooking = DB::transaction(function () use ($bookingId, $now, &$processedCount) {
+                $locked = Booking::where('id', $bookingId)->lockForUpdate()->first();
+                if (! $locked || $locked->status !== 'confirmed' || $locked->checked_in_at !== null) {
+                    return null;
+                }
+
+                $this->restoreAvailabilityForBooking($locked);
+
+                // Theo chính sách No-Show: giải ngân tiền cọc đã khóa vào ví Provider (nếu có)
+                if ((float) $locked->deposit_amount > 0) {
+                    app(EscrowService::class)->releaseDepositIfPending(
+                        $locked,
+                        'Giải ngân phí giữ chỗ do khách không đến (No-Show)'
+                    );
+                }
+
+                $locked->update([
+                    'status' => 'no_show',
+                    'cancel_reason' => 'Khách không đến nhận dịch vụ (No-Show)',
+                    'cancelled_at' => $now,
+                ]);
+
+                $processedCount++;
+
+                return $locked->fresh();
+            });
+
+            if ($noShowBooking) {
+                $this->broadcastBookingUpdatedSafely($noShowBooking, 'no_show');
+                app(TransactionalMailService::class)->sendBookingCancelled($noShowBooking, 'no_show');
+            }
+        }
+
+        return $processedCount;
+    }
+
+    private function releaseEarlyCheckoutInventoryIfNeeded(Booking $booking, Carbon $checkoutTime): void
+    {
+        if (! $booking->end_date) {
+            return;
+        }
+
+        $today = $checkoutTime->copy()->startOfDay();
+        $scheduledEnd = $booking->end_date->copy()->startOfDay();
+
+        if (! $scheduledEnd->greaterThan($today)) {
+            return;
+        }
+
+        $service = Service::with('category:id,slug')->find($booking->service_id);
+        if (! $service) {
+            return;
+        }
+
+        // Lưu trú: trả phòng sớm hôm nay -> giải phóng từ đêm hôm nay trở đi; Thuê xe: giải phóng từ ngày mai trở đi
+        $isStay = in_array($service->type, ['hotel', 'homestay'], true);
+        $fromDate = $isStay ? $today : $today->copy()->addDay();
+
+        $this->restoreAvailabilityForBooking($booking, $fromDate);
     }
 
     private function broadcastBookingUpdatedSafely(?Booking $booking, string $action): void
@@ -422,11 +602,25 @@ class BookingService
                 'booking_code' => $booking->booking_code,
             ]);
         }
+
+        if (in_array($action, ['created', 'cancelled', 'completed', 'expired', 'no_show'], true)) {
+            try {
+                ServiceAvailabilityUpdated::dispatch(
+                    (int) $booking->service_id,
+                    $booking->room_type_id ? (int) $booking->room_type_id : null,
+                    $booking->start_date?->format('Y-m-d'),
+                    $booking->end_date?->format('Y-m-d'),
+                    $action === 'created' ? 'booked' : $action
+                );
+            } catch (\Throwable $e) {
+                Log::warning("Không thể phát ServiceAvailabilityUpdated ({$action}): ".$e->getMessage());
+            }
+        }
     }
 
-    private function restoreAvailabilityForBooking(Booking $booking): void
+    private function restoreAvailabilityForBooking(Booking $booking, ?Carbon $fromDate = null): void
     {
-        $service = Service::find($booking->service_id);
+        $service = Service::with('category:id,slug')->find($booking->service_id);
         if (! $service || ! $booking->start_date) {
             return;
         }
@@ -436,6 +630,16 @@ class BookingService
             $booking->start_date->copy()->startOfDay(),
             $booking->end_date?->copy()->startOfDay()
         );
+
+        if ($fromDate !== null) {
+            $cutoff = $fromDate->format('Y-m-d');
+            $dates = array_values(array_filter($dates, fn (string $dateStr) => $dateStr >= $cutoff));
+        }
+
+        if (empty($dates)) {
+            return;
+        }
+
         $slotsToRestore = max(1, (int) $booking->quantity);
 
         $availabilityRecords = ServiceAvailability::query()

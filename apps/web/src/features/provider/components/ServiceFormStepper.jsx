@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import ServiceGalleryUploader from "./ServiceGalleryUploader";
+import AiItineraryGeneratorModal from "./AiItineraryGeneratorModal";
 import { useAuth } from "../../../hooks/useAuth";
 import apiClient from "../../../lib/apiClient";
 import { AmenityIcon } from "../../admin/utils/amenityIcons";
@@ -88,6 +89,7 @@ export default function ServiceFormStepper({
   const [pendingCoverIndex, setPendingCoverIndex] = useState(null);
   const [tagInputs, setTagInputs] = useState({ amenities: "", includes: "", excludes: "" });
   const [roomAmenityInputs, setRoomAmenityInputs] = useState({});
+  const [isAiItineraryOpen, setIsAiItineraryOpen] = useState(false);
   const [uploadingRoomIdx, setUploadingRoomIdx] = useState(null);
   const [activityInputs, setActivityInputs] = useState({});
   const [formError, setFormError] = useState("");
@@ -1369,7 +1371,7 @@ export default function ServiceFormStepper({
 
             {isTour && (
               <div className="space-y-3.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <Typography variant="body-md" className="font-semibold text-ink-primary">
                       Lịch trình chi tiết theo ngày
@@ -1378,15 +1380,42 @@ export default function ServiceFormStepper({
                       Giúp du khách hình dung rõ từng chặng hành trình.
                     </Typography>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleAddScheduleDay}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-brand-light text-brand-primary text-xs font-semibold hover:bg-brand-primary hover:text-white transition-colors"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Thêm ngày
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsAiItineraryOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-brand-primary/30 bg-brand-subtle text-brand-primary text-xs font-semibold hover:bg-brand-primary hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      AI Lập lịch trình
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddScheduleDay}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-brand-light text-brand-primary text-xs font-semibold hover:bg-brand-primary hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Thêm ngày
+                    </button>
+                  </div>
                 </div>
+
+                {isAiItineraryOpen && (
+                  <AiItineraryGeneratorModal
+                    isOpen={isAiItineraryOpen}
+                    onClose={() => setIsAiItineraryOpen(false)}
+                    initialTourName={formData.name || ""}
+                    initialLocationName={
+                      locations.find((loc) => String(loc.id) === String(formData.location_id))
+                        ?.name || ""
+                    }
+                    existingDaysCount={formData.schedules?.length || 2}
+                    onApplySchedules={(aiSchedules) => {
+                      setFormData((prev) => ({ ...prev, schedules: aiSchedules }));
+                      setActivityInputs({});
+                    }}
+                  />
+                )}
 
                 {formData.schedules.map((item, idx) => (
                   <div

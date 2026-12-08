@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { memo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
+import { queryKeys } from "../../../lib/queryClient";
 import adminDashboardApi from "../services/adminDashboardApi";
 import { formatCurrencyVnd } from "../../provider/models/serviceFormModel";
 
@@ -16,8 +18,9 @@ const MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
 
 /**
  * Thẻ biểu đồ thống kê độc lập có bộ lọc Ngày / Tháng / Năm riêng cho từng chỉ số.
+ * Dùng TanStack Query cache theo (metric, period, year, month) + keepPreviousData + React.memo.
  */
-export default function AdminMetricChartCard({
+function AdminMetricChartCard({
   metric,
   title,
   subtitle,
@@ -28,52 +31,49 @@ export default function AdminMetricChartCard({
   initialData = null,
 }) {
   const now = new Date();
-  const [period, setPeriod] = useState(initialData?.period || "12m");
-  const [year, setYear] = useState(initialData?.year || now.getFullYear());
-  const [month, setMonth] = useState(initialData?.month || now.getMonth() + 1);
+  const defaultPeriod = initialData?.period || "12m";
+  const defaultYear = initialData?.year || now.getFullYear();
+  const defaultMonth = initialData?.month || now.getMonth() + 1;
 
-  const [chartData, setChartData] = useState(initialData);
-  const [isFetching, setIsFetching] = useState(false);
+  const [period, setPeriod] = useState(defaultPeriod);
+  const [year, setYear] = useState(defaultYear);
+  const [month, setMonth] = useState(defaultMonth);
+  const [hasCustomizedFilter, setHasCustomizedFilter] = useState(false);
   const [hoveredIndex, setHoveredIndex] = useState(null);
 
-  useEffect(() => {
-    if (initialData) {
-      setChartData(initialData);
-    }
-  }, [initialData]);
+  const isMatchesInitial =
+    !hasCustomizedFilter &&
+    initialData &&
+    period === defaultPeriod &&
+    year === defaultYear &&
+    month === defaultMonth;
 
-  const fetchFilteredChart = async (nextPeriod, nextYear, nextMonth) => {
-    setIsFetching(true);
-    try {
-      const res = await adminDashboardApi.getChartData({
-        metric,
-        period: nextPeriod,
-        year: nextYear,
-        month: nextMonth,
-      });
-      if (res?.data) {
-        setChartData(res.data);
-      }
-    } finally {
-      setIsFetching(false);
-    }
-  };
+  const { data: queriedData, isFetching } = useQuery({
+    queryKey: queryKeys.adminDashboardChart({ metric, period, year, month }),
+    queryFn: async () => {
+      const res = await adminDashboardApi.getChartData({ metric, period, year, month });
+      return res?.data || null;
+    },
+    enabled: !isMatchesInitial,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+
+  const chartData = isMatchesInitial ? initialData : (queriedData ?? initialData);
 
   const handlePeriodChange = (nextPeriod) => {
+    setHasCustomizedFilter(true);
     setPeriod(nextPeriod);
-    fetchFilteredChart(nextPeriod, year, month);
   };
 
   const handleYearChange = (nextYear) => {
-    const y = Number(nextYear);
-    setYear(y);
-    fetchFilteredChart(period, y, month);
+    setHasCustomizedFilter(true);
+    setYear(Number(nextYear));
   };
 
   const handleMonthChange = (nextMonth) => {
-    const m = Number(nextMonth);
-    setMonth(m);
-    fetchFilteredChart(period, year, m);
+    setHasCustomizedFilter(true);
+    setMonth(Number(nextMonth));
   };
 
   const series = Array.isArray(chartData?.series) ? chartData.series : [];
@@ -230,3 +230,5 @@ export default function AdminMetricChartCard({
     </div>
   );
 }
+
+export default memo(AdminMetricChartCard);

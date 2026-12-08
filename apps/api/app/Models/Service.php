@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Service extends Model
@@ -63,6 +64,15 @@ class Service extends Model
     public function media(): HasMany
     {
         return $this->hasMany(ServiceMedia::class)->orderBy('sort_order', 'asc');
+    }
+
+    public function coverMedia(): HasOne
+    {
+        return $this->hasOne(ServiceMedia::class)
+            ->orderByDesc('is_cover')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->limit(1);
     }
 
     public function schedules(): HasMany

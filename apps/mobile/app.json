@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "mobile",
-    "slug": "mobile",
+    "name": "Social Travel Booking",
+    "slug": "social-travel-booking",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -19,6 +19,14 @@
       }
     },
     "web": {
+      "bundler": "metro",
+      "output": "single",
+      "name": "Social Travel Booking",
+      "shortName": "Social Travel",
+      "description": "Đặt phòng, tour du lịch, thuê xe và kết nối cộng đồng du lịch Việt Nam.",
+      "themeColor": "#0284C7",
+      "backgroundColor": "#FFFFFF",
+      "display": "standalone",
       "favicon": "./assets/favicon.png"
     }
   }

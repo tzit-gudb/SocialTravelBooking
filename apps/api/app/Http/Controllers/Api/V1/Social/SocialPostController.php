@@ -29,6 +29,9 @@ class SocialPostController extends Controller
             'q' => $request->query('q'),
             'tag' => $request->query('tag'),
             'per_page' => $request->query('per_page', 15),
+            'cursor' => $request->query('cursor'),
+            'pagination' => $request->query('pagination'),
+            'page' => $request->query('page'),
         ]);
 
         return response()->json([

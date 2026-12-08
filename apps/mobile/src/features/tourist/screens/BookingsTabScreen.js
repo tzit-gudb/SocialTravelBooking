@@ -150,10 +150,9 @@ export default function BookingsTabScreen({ navigation }) {
   useEffect(() => {
     if (!isAuthenticated || !user?.id) return undefined;
 
-    const channelName = `tourist.${user.id}.bookings`;
-    const channel = echo.channel(channelName);
+    const channel = echo.private(`user.${user.id}`);
 
-    channel.listen(".booking.updated", (payload) => {
+    const handleBookingUpdated = (payload) => {
       if (!payload?.booking_id) return;
 
       setBookings((prev) =>
@@ -171,10 +170,12 @@ export default function BookingsTabScreen({ navigation }) {
       );
 
       fetchBookings({ page: 1, append: false, isRefresh: false, force: true });
-    });
+    };
+
+    channel.listen(".booking.updated", handleBookingUpdated);
 
     return () => {
-      echo.leaveChannel(channelName);
+      channel.stopListening(".booking.updated", handleBookingUpdated);
     };
   }, [isAuthenticated, user?.id, fetchBookings]);
 
@@ -362,6 +363,10 @@ export default function BookingsTabScreen({ navigation }) {
                 tintColor={colors.brandPrimary}
               />
             }
+            windowSize={7}
+            maxToRenderPerBatch={8}
+            initialNumToRender={6}
+            removeClippedSubviews={true}
             onEndReached={handleLoadMore}
             onEndReachedThreshold={0.35}
             ListEmptyComponent={

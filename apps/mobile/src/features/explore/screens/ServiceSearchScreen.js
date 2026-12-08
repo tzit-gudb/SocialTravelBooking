@@ -332,6 +332,10 @@ export default function ServiceSearchScreen({ navigation, route }) {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
+            windowSize={7}
+            maxToRenderPerBatch={8}
+            initialNumToRender={6}
+            removeClippedSubviews={true}
             renderItem={({ item }) => {
               const displayName = item.name || item.title || "Dịch vụ du lịch";
               const thumb =

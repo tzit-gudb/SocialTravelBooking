@@ -244,12 +244,14 @@ class TouristBookingEngineTest extends TestCase
             'contact_email' => 'khach2@example.com',
         ])->assertStatus(422);
 
-        // Giả lập quá 10 phút chưa thanh toán
+        // Giả lập quá 10 phút chưa thanh toán và chạy Cron hủy đơn quá hạn
         Booking::where('id', $first->json('data.id'))->update([
             'payment_expires_at' => now()->subMinute(),
         ]);
 
-        // Người 2 đặt lại -> hệ thống tự hủy đơn Người 1 với lý do "Chưa thanh toán", trả slot và cho Người 2 đặt thành công
+        $this->artisan('bookings:expire-unpaid')->assertExitCode(0);
+
+        // Người 2 đặt lại -> đơn Người 1 đã bị hủy với lý do "Chưa thanh toán", slot được hoàn trả và Người 2 đặt thành công
         $this->postJson('/api/v1/public/bookings', [
             'service_id' => $f['tour']->id,
             'start_date' => $tourDate,

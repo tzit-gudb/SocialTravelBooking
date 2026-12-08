@@ -1,14 +1,26 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Eye, Search } from "lucide-react";
 import ProviderLayout from "../layouts/ProviderLayout";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import { echo } from "../../../lib/echo";
 import { formatCurrencyVnd } from "../models/serviceFormModel";
 import providerBookingApi from "../services/providerBookingApi";
 import ProviderBookingDetailModal from "../components/ProviderBookingDetailModal";
+
+const DEFAULT_PROVIDER_BOOKING_COUNTS = {
+  all: 0,
+  pending_payment: 0,
+  confirmed: 0,
+  checked_in: 0,
+  completed: 0,
+  cancelled: 0,
+  refunded: 0,
+};
 
 const STATUS_TABS = [
   { id: "all", label: "Tất cả" },
@@ -39,6 +51,7 @@ function formatDateVi(iso) {
  * Trang Quản lý Đơn đặt chỗ của Nhà cung cấp (/provider/bookings).
  */
 export default function ProviderBookingsPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "all";
   const [searchInput, setSearchInput, searchQuery] = useDebouncedUrlSearch(
@@ -46,18 +59,6 @@ export default function ProviderBookingsPage() {
     setSearchParams,
   );
 
-  const [bookings, setBookings] = useState([]);
-  const [counts, setCounts] = useState({
-    all: 0,
-    pending_payment: 0,
-    confirmed: 0,
-    checked_in: 0,
-    completed: 0,
-    cancelled: 0,
-    refunded: 0,
-  });
-  const [providerId, setProviderId] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [detailBooking, setDetailBooking] = useState(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
@@ -69,53 +70,49 @@ export default function ProviderBookingsPage() {
     detailBookingIdRef.current = detailBooking?.id ?? null;
   }, [detailBooking?.id]);
 
-  const loadBookings = useCallback(async () => {
-    setIsLoading(true);
-    setErrorMsg("");
-    try {
-      const res = await providerBookingApi.listBookings({
+  const { data: bookingsResponse, isLoading } = useQuery({
+    queryKey: queryKeys.providerBookings({ status: statusFilter, q: searchQuery }),
+    queryFn: () =>
+      providerBookingApi.listBookings({
         status: statusFilter,
         q: searchQuery,
-      });
-      if (res?.provider_id) setProviderId(res.provider_id);
-      setBookings(Array.isArray(res?.data) ? res.data : []);
-      if (res?.counts) setCounts(res.counts);
-    } catch (err) {
-      setErrorMsg(err?.message || "Không thể tải danh sách đơn đặt chỗ.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, searchQuery]);
+      }),
+    placeholderData: keepPreviousData,
+  });
 
-  useEffect(() => {
-    loadBookings();
-  }, [loadBookings]);
+  const providerId = bookingsResponse?.provider_id ?? null;
+  const bookings = Array.isArray(bookingsResponse?.data) ? bookingsResponse.data : [];
+  const counts = bookingsResponse?.counts || DEFAULT_PROVIDER_BOOKING_COUNTS;
 
   useEffect(() => {
     if (!providerId) return undefined;
 
-    const channelName = `provider.${providerId}.bookings`;
-    const channel = echo.channel(channelName);
+    const channel = echo.private(`provider.${providerId}`);
 
-    channel.listen(".booking.updated", async (payload) => {
+    const handleBookingUpdated = async (payload) => {
       if (!payload?.booking_id) return;
 
-      setBookings((prev) =>
-        prev.map((item) =>
-          item.id === payload.booking_id
-            ? {
-                ...item,
-                status: payload.status || item.status,
-                checked_in_at: payload.checked_in_at ?? item.checked_in_at,
-                checkout_requested_at: payload.checkout_requested_at ?? item.checkout_requested_at,
-                cancelled_at: payload.cancelled_at ?? item.cancelled_at,
-                cancel_reason: payload.cancel_reason ?? item.cancel_reason,
-              }
-            : item,
-        ),
-      );
+      queryClient.setQueriesData({ queryKey: ["provider", "bookings"] }, (old) => {
+        if (!old?.data) return old;
+        return {
+          ...old,
+          data: old.data.map((item) =>
+            item.id === payload.booking_id
+              ? {
+                  ...item,
+                  status: payload.status || item.status,
+                  checked_in_at: payload.checked_in_at ?? item.checked_in_at,
+                  checkout_requested_at:
+                    payload.checkout_requested_at ?? item.checkout_requested_at,
+                  cancelled_at: payload.cancelled_at ?? item.cancelled_at,
+                  cancel_reason: payload.cancel_reason ?? item.cancel_reason,
+                }
+              : item,
+          ),
+        };
+      });
 
-      loadBookings();
+      queryClient.invalidateQueries({ queryKey: ["provider", "bookings"] });
 
       if (detailBookingIdRef.current === payload.booking_id) {
         try {
@@ -125,12 +122,14 @@ export default function ProviderBookingsPage() {
           // Bỏ qua lỗi làm mới modal nền
         }
       }
-    });
+    };
+
+    channel.listen(".booking.updated", handleBookingUpdated);
 
     return () => {
-      echo.leaveChannel(channelName);
+      channel.stopListening(".booking.updated", handleBookingUpdated);
     };
-  }, [providerId, loadBookings]);
+  }, [providerId, queryClient]);
 
   const handleStatusChange = (nextStatus) => {
     setSearchParams((prev) => {
@@ -153,23 +152,31 @@ export default function ProviderBookingsPage() {
     }
   };
 
-  const handleCompleteBooking = async (bookingId) => {
-    if (!bookingId || completingId) return;
-    setCompletingId(bookingId);
-    setErrorMsg("");
-    try {
-      const res = await providerBookingApi.completeBooking(bookingId);
+  const completeMutation = useMutation({
+    mutationFn: (bookingId) => providerBookingApi.completeBooking(bookingId),
+    onMutate: (bookingId) => {
+      setCompletingId(bookingId);
+      setErrorMsg("");
+    },
+    onSuccess: (res, bookingId) => {
       setSuccessMsg(res?.message || "Đã xác nhận hoàn thành chuyến đi!");
       setTimeout(() => setSuccessMsg(""), 4500);
-      if (detailBooking?.id === bookingId) {
+      if (detailBookingIdRef.current === bookingId) {
         setDetailBooking((prev) => ({ ...prev, ...(res?.data || {}), status: "completed" }));
       }
-      await loadBookings();
-    } catch (err) {
+      queryClient.invalidateQueries({ queryKey: ["provider", "bookings"] });
+    },
+    onError: (err) => {
       setErrorMsg(err?.message || "Không thể xác nhận hoàn thành đơn đặt chỗ.");
-    } finally {
+    },
+    onSettled: () => {
       setCompletingId(null);
-    }
+    },
+  });
+
+  const handleCompleteBooking = (bookingId) => {
+    if (!bookingId || completingId) return;
+    completeMutation.mutate(bookingId);
   };
 
   return (

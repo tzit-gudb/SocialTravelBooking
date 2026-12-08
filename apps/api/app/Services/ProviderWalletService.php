@@ -569,6 +569,7 @@ class ProviderWalletService
         });
 
         $this->broadcastWithdrawalSafely($withdrawal, 'paid');
+        app(TransactionalMailService::class)->sendProviderWithdrawalPaid($withdrawal);
 
         return $this->transformWithdrawal($withdrawal, true);
     }
@@ -697,6 +698,7 @@ class ProviderWalletService
 
         if (! empty($result['processed']) && empty($result['already_processed']) && ! empty($result['_withdrawal_model'])) {
             $this->broadcastWithdrawalSafely($result['_withdrawal_model'], 'paid');
+            app(TransactionalMailService::class)->sendProviderWithdrawalPaid($result['_withdrawal_model']);
         }
 
         unset($result['_withdrawal_model']);

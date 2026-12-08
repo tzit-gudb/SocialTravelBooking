@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Compass,
@@ -21,7 +22,10 @@ import {
   User,
 } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
+import FloatingToast from "../../../components/common/FloatingToast";
 import { useAuth } from "../../../hooks/useAuth";
+import { echo } from "../../../lib/echo";
+import { mobileQueryKeys } from "../../../lib/queryClient";
 import { colors, radius, spacing } from "../../../theme/tokens";
 import socialService from "../services/socialService";
 import SocialAvatar from "../components/SocialAvatar";
@@ -43,7 +47,8 @@ import SocialProfileTab from "../components/SocialProfileTab";
  */
 export default function SocialAppScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-  const { isAuthenticated, updateUser } = useAuth();
+  const queryClient = useQueryClient();
+  const { isAuthenticated, user, updateUser } = useAuth();
 
   // Trạng thái hồ sơ MXH
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
@@ -55,12 +60,11 @@ export default function SocialAppScreen({ navigation }) {
   const [activeTab, setActiveTab] = useState("home"); // "home" | "search" | "activity" | "profile"
   const [searchSeed, setSearchSeed] = useState("");
   const [unreadActivity, setUnreadActivity] = useState(0);
+  const [liveNotificationToast, setLiveNotificationToast] = useState(null);
   const [profileRefreshKey, setProfileRefreshKey] = useState(0);
 
-  // Bảng tin Trang chủ
+  // Bảng tin Trang chủ (Cursor Pagination + TanStack useInfiniteQuery)
   const [feedMode, setFeedMode] = useState("for_you"); // "for_you" | "following"
-  const [posts, setPosts] = useState([]);
-  const [isLoadingFeed, setIsLoadingFeed] = useState(false);
   const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
 
   // BottomSheets
@@ -68,26 +72,62 @@ export default function SocialAppScreen({ navigation }) {
   const [activeCommentPost, setActiveCommentPost] = useState(null);
   const [editProfileVisible, setEditProfileVisible] = useState(false);
 
-  const loadFeed = useCallback(
-    async (mode = feedMode, isRefresh = false) => {
-      if (isRefresh) setIsRefreshingFeed(true);
-      else setIsLoadingFeed(true);
-      try {
-        const res = await socialService.getPosts({ tab: mode, perPage: 20 });
-        setPosts(res.items);
-      } catch {
-        // Giữ dữ liệu hiện có nếu gặp lỗi mạng
-      } finally {
-        setIsLoadingFeed(false);
-        setIsRefreshingFeed(false);
+  const isSocialReady = Boolean(isAuthenticated && socialProfile);
+
+  const feedQuery = useInfiniteQuery({
+    queryKey: mobileQueryKeys.socialFeed(feedMode),
+    queryFn: ({ pageParam }) =>
+      socialService.getPosts({
+        tab: feedMode,
+        perPage: 15,
+        pagination: "cursor",
+        cursor: pageParam || null,
+      }),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) =>
+      lastPage?.meta?.has_more && lastPage?.meta?.next_cursor
+        ? lastPage.meta.next_cursor
+        : undefined,
+    enabled: isSocialReady,
+    staleTime: 30 * 1000,
+  });
+
+  const posts = useMemo(() => {
+    const pages = feedQuery.data?.pages || [];
+    const seen = new Set();
+    const flattened = [];
+    for (const page of pages) {
+      for (const item of page?.items || []) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          flattened.push(item);
+        }
       }
+    }
+    return flattened;
+  }, [feedQuery.data]);
+
+  const isLoadingFeed = feedQuery.isPending;
+
+  const updateCachedFeedPosts = useCallback(
+    (updater) => {
+      queryClient.setQueriesData({ queryKey: ["mobile", "social", "feed"] }, (oldData) => {
+        if (!oldData?.pages) return oldData;
+        return {
+          ...oldData,
+          pages: oldData.pages.map((page) => ({
+            ...page,
+            items: updater(page.items || []),
+          })),
+        };
+      });
     },
-    [feedMode],
+    [queryClient],
   );
 
   const loadUnreadActivityCount = useCallback(async () => {
     try {
-      const res = await socialService.getActivity({ page: 1, perPage: 1 });
+      const res = await socialService.getActivity({ pagination: "cursor", perPage: 1 });
       setUnreadActivity(res.unreadCount);
     } catch {
       // Bỏ qua
@@ -107,7 +147,6 @@ export default function SocialAppScreen({ navigation }) {
       setSuggestions(me.suggestions || null);
       if (me.is_initialized && me.profile) {
         setSocialProfile(me.profile);
-        loadFeed("for_you");
         loadUnreadActivityCount();
       } else {
         setSocialProfile(null);
@@ -117,11 +156,80 @@ export default function SocialAppScreen({ navigation }) {
     } finally {
       setIsLoadingProfile(false);
     }
-  }, [isAuthenticated, loadFeed, loadUnreadActivityCount]);
+  }, [isAuthenticated, loadUnreadActivityCount]);
 
   useEffect(() => {
     bootstrapSocial();
   }, [bootstrapSocial]);
+
+  // Lắng nghe thông báo mạng xã hội realtime trên kênh riêng tư `private-user.{userId}`
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id || !socialProfile) return undefined;
+
+    const channel = echo.private(`user.${user.id}`);
+    let toastTimer = null;
+
+    const handleSocialNotification = (payload) => {
+      if (!payload?.id) return;
+
+      if (typeof payload.unread_count === "number") {
+        setUnreadActivity(payload.unread_count);
+      } else {
+        setUnreadActivity((prev) => prev + 1);
+      }
+
+      // Chèn trực tiếp thông báo mới lên đầu cache danh sách Hoạt động
+      queryClient.setQueryData(mobileQueryKeys.socialActivity(), (oldData) => {
+        if (!oldData?.pages?.length) return oldData;
+        const [firstPage, ...rest] = oldData.pages;
+        const existingItems = firstPage.items || [];
+        if (existingItems.some((item) => item.id === payload.id)) {
+          return oldData;
+        }
+        return {
+          ...oldData,
+          pages: [
+            {
+              ...firstPage,
+              unreadCount: payload.unread_count ?? (firstPage.unreadCount || 0) + 1,
+              items: [payload, ...existingItems],
+            },
+            ...rest,
+          ],
+        };
+      });
+
+      const actorName = payload.actor?.display_name || "Thành viên";
+      setLiveNotificationToast({
+        title: actorName,
+        message: payload.action_text || "vừa tương tác với bài viết của bạn",
+      });
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => setLiveNotificationToast(null), 4500);
+    };
+
+    channel.listen(".social.notification.created", handleSocialNotification);
+
+    return () => {
+      if (toastTimer) clearTimeout(toastTimer);
+      channel.stopListening(".social.notification.created", handleSocialNotification);
+    };
+  }, [isAuthenticated, user?.id, socialProfile, queryClient]);
+
+  const handleRefreshFeed = useCallback(async () => {
+    setIsRefreshingFeed(true);
+    try {
+      await Promise.all([feedQuery.refetch(), loadUnreadActivityCount()]);
+    } finally {
+      setIsRefreshingFeed(false);
+    }
+  }, [feedQuery, loadUnreadActivityCount]);
+
+  const handleLoadMoreFeed = useCallback(() => {
+    if (feedQuery.hasNextPage && !feedQuery.isFetchingNextPage) {
+      feedQuery.fetchNextPage();
+    }
+  }, [feedQuery]);
 
   const handleOnboardingSubmit = async (payload) => {
     setIsSubmittingOnboarding(true);
@@ -131,7 +239,6 @@ export default function SocialAppScreen({ navigation }) {
       if (createdProfile) {
         setSocialProfile(createdProfile);
         updateUser({ social_active: true });
-        loadFeed("for_you");
         loadUnreadActivityCount();
         return { success: true };
       }
@@ -148,7 +255,14 @@ export default function SocialAppScreen({ navigation }) {
     try {
       const res = await socialService.createPost(payload);
       if (res?.data) {
-        setPosts((prev) => [res.data, ...prev]);
+        queryClient.setQueriesData({ queryKey: ["mobile", "social", "feed"] }, (oldData) => {
+          if (!oldData?.pages?.length) return oldData;
+          const [firstPage, ...rest] = oldData.pages;
+          return {
+            ...oldData,
+            pages: [{ ...firstPage, items: [res.data, ...(firstPage.items || [])] }, ...rest],
+          };
+        });
         setSocialProfile((prev) =>
           prev ? { ...prev, posts_count: (prev.posts_count || 0) + 1 } : prev,
         );
@@ -162,79 +276,201 @@ export default function SocialAppScreen({ navigation }) {
     }
   };
 
-  const handleToggleLike = async (postId) => {
-    try {
-      const res = await socialService.toggleLike(postId);
-      if (!res) return null;
-      setPosts((prev) =>
-        prev.map((p) =>
+  // Optimistic UI 0ms cho Thả tim (tự động rollback nếu API lỗi)
+  const likeMutation = useMutation({
+    mutationFn: (postId) => socialService.toggleLike(postId),
+    onMutate: async (postId) => {
+      await queryClient.cancelQueries({ queryKey: ["mobile", "social", "feed"] });
+      const previousFeeds = queryClient.getQueriesData({ queryKey: ["mobile", "social", "feed"] });
+
+      updateCachedFeedPosts((items) =>
+        items.map((p) => {
+          if (p.id !== postId) return p;
+          const nextLiked = !p.is_liked;
+          const nextCount = Math.max(0, Number(p.likes_count || 0) + (nextLiked ? 1 : -1));
+          return { ...p, is_liked: nextLiked, likes_count: nextCount };
+        }),
+      );
+
+      return { previousFeeds };
+    },
+    onError: (_err, _postId, context) => {
+      context?.previousFeeds?.forEach(([key, data]) => {
+        queryClient.setQueryData(key, data);
+      });
+    },
+    onSuccess: (res, postId) => {
+      if (!res) return;
+      updateCachedFeedPosts((items) =>
+        items.map((p) =>
           p.id === postId ? { ...p, is_liked: res.is_liked, likes_count: res.likes_count } : p,
         ),
       );
-      return res;
-    } catch {
-      return null;
-    }
-  };
+    },
+  });
 
-  const handleToggleSave = async (postId) => {
-    try {
-      const res = await socialService.toggleSave(postId);
-      if (!res) return null;
-      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, is_saved: res.is_saved } : p)));
-      setProfileRefreshKey((k) => k + 1);
-      return res;
-    } catch {
-      return null;
-    }
-  };
+  // Optimistic UI 0ms cho Lưu bài viết (tự động rollback nếu API lỗi)
+  const saveMutation = useMutation({
+    mutationFn: (postId) => socialService.toggleSave(postId),
+    onMutate: async (postId) => {
+      await queryClient.cancelQueries({ queryKey: ["mobile", "social", "feed"] });
+      const previousFeeds = queryClient.getQueriesData({ queryKey: ["mobile", "social", "feed"] });
 
-  const handleToggleFollow = async (targetUserId) => {
-    if (!targetUserId) return;
-    try {
-      const res = await socialService.toggleFollow(targetUserId);
+      updateCachedFeedPosts((items) =>
+        items.map((p) => (p.id === postId ? { ...p, is_saved: !p.is_saved } : p)),
+      );
+
+      return { previousFeeds };
+    },
+    onError: (_err, _postId, context) => {
+      context?.previousFeeds?.forEach(([key, data]) => {
+        queryClient.setQueryData(key, data);
+      });
+    },
+    onSuccess: (res, postId) => {
       if (!res) return;
-      setPosts((prev) =>
-        prev.map((p) =>
+      updateCachedFeedPosts((items) =>
+        items.map((p) => (p.id === postId ? { ...p, is_saved: res.is_saved } : p)),
+      );
+      setProfileRefreshKey((k) => k + 1);
+    },
+  });
+
+  // Optimistic UI 0ms cho Theo dõi tác giả (tự động rollback nếu API lỗi)
+  const followMutation = useMutation({
+    mutationFn: (targetUserId) => socialService.toggleFollow(targetUserId),
+    onMutate: async (targetUserId) => {
+      await queryClient.cancelQueries({ queryKey: ["mobile", "social", "feed"] });
+      const previousFeeds = queryClient.getQueriesData({ queryKey: ["mobile", "social", "feed"] });
+      const previousProfile = socialProfile;
+
+      let wasFollowing = false;
+      for (const [, data] of previousFeeds) {
+        const hit = data?.pages
+          ?.flatMap((pg) => pg.items || [])
+          .find((p) => p.author?.id === targetUserId);
+        if (hit) {
+          wasFollowing = Boolean(hit.is_following_author);
+          break;
+        }
+      }
+
+      const nextFollowing = !wasFollowing;
+      updateCachedFeedPosts((items) =>
+        items.map((p) =>
+          p.author?.id === targetUserId ? { ...p, is_following_author: nextFollowing } : p,
+        ),
+      );
+      setSocialProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              following_count: Math.max(
+                0,
+                Number(prev.following_count || 0) + (nextFollowing ? 1 : -1),
+              ),
+            }
+          : prev,
+      );
+
+      return { previousFeeds, previousProfile };
+    },
+    onError: (_err, _targetUserId, context) => {
+      context?.previousFeeds?.forEach(([key, data]) => {
+        queryClient.setQueryData(key, data);
+      });
+      if (context?.previousProfile) {
+        setSocialProfile(context.previousProfile);
+      }
+    },
+    onSuccess: (res, targetUserId) => {
+      if (!res) return;
+      updateCachedFeedPosts((items) =>
+        items.map((p) =>
           p.author?.id === targetUserId ? { ...p, is_following_author: res.is_following } : p,
         ),
       );
       setSocialProfile((prev) =>
         prev ? { ...prev, following_count: res.viewer_following_count } : prev,
       );
-    } catch {
-      // Bỏ qua
-    }
-  };
+    },
+  });
 
-  const handleDeletePost = async (postId) => {
-    try {
-      await socialService.deletePost(postId);
-      setPosts((prev) => prev.filter((p) => p.id !== postId));
-      setSocialProfile((prev) =>
-        prev ? { ...prev, posts_count: Math.max(0, (prev.posts_count || 1) - 1) } : prev,
+  const handleToggleLike = useCallback(
+    async (postId) => {
+      try {
+        return await likeMutation.mutateAsync(postId);
+      } catch {
+        return null;
+      }
+    },
+    [likeMutation],
+  );
+
+  const handleToggleSave = useCallback(
+    async (postId) => {
+      try {
+        return await saveMutation.mutateAsync(postId);
+      } catch {
+        return null;
+      }
+    },
+    [saveMutation],
+  );
+
+  const handleToggleFollow = useCallback(
+    async (targetUserId) => {
+      if (!targetUserId) return;
+      try {
+        await followMutation.mutateAsync(targetUserId);
+      } catch {
+        // Đã tự rollback trong onError
+      }
+    },
+    [followMutation],
+  );
+
+  const handleDeletePost = useCallback(
+    async (postId) => {
+      try {
+        await socialService.deletePost(postId);
+        updateCachedFeedPosts((items) => items.filter((p) => p.id !== postId));
+        setSocialProfile((prev) =>
+          prev ? { ...prev, posts_count: Math.max(0, (prev.posts_count || 1) - 1) } : prev,
+        );
+        setProfileRefreshKey((k) => k + 1);
+      } catch (err) {
+        Alert.alert("Lỗi", err?.message || "Không thể xóa bài viết.");
+      }
+    },
+    [updateCachedFeedPosts],
+  );
+
+  const handleCommentAdded = useCallback(
+    (postId, nextCount) => {
+      updateCachedFeedPosts((items) =>
+        items.map((p) => (p.id === postId ? { ...p, comments_count: nextCount } : p)),
       );
-      setProfileRefreshKey((k) => k + 1);
-    } catch (err) {
-      Alert.alert("Lỗi", err?.message || "Không thể xóa bài viết.");
-    }
-  };
+    },
+    [updateCachedFeedPosts],
+  );
 
-  const handleCommentAdded = (postId, nextCount) => {
-    setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, comments_count: nextCount } : p)),
-    );
-  };
-
-  const handlePressTag = (tagName) => {
+  const handlePressTag = useCallback((tagName) => {
     setSearchSeed(tagName);
     setActiveTab("search");
-  };
+  }, []);
 
-  const handlePressService = (service) => {
-    if (!service?.id) return;
-    navigation.navigate("Detail", { serviceId: service.id, tour: service });
-  };
+  const handlePressService = useCallback(
+    (service) => {
+      if (!service?.id) return;
+      navigation.navigate("Detail", { serviceId: service.id, tour: service });
+    },
+    [navigation],
+  );
+
+  const handleOpenComments = useCallback((post) => {
+    setActiveCommentPost(post);
+  }, []);
 
   const handleBackToBooking = () => {
     if (navigation.canGoBack()) {
@@ -272,10 +508,7 @@ export default function SocialAppScreen({ navigation }) {
       {/* Chuyển đổi bảng tin: Dành cho bạn / Đang theo dõi */}
       <View style={styles.feedTabs}>
         <Pressable
-          onPress={() => {
-            setFeedMode("for_you");
-            loadFeed("for_you");
-          }}
+          onPress={() => setFeedMode("for_you")}
           style={[styles.feedTabBtn, feedMode === "for_you" && styles.feedTabBtnActive]}
         >
           <AppText style={[styles.feedTabText, feedMode === "for_you" && styles.feedTabTextActive]}>
@@ -284,10 +517,7 @@ export default function SocialAppScreen({ navigation }) {
         </Pressable>
 
         <Pressable
-          onPress={() => {
-            setFeedMode("following");
-            loadFeed("following");
-          }}
+          onPress={() => setFeedMode("following")}
           style={[styles.feedTabBtn, feedMode === "following" && styles.feedTabBtnActive]}
         >
           <AppText
@@ -298,6 +528,30 @@ export default function SocialAppScreen({ navigation }) {
         </Pressable>
       </View>
     </View>
+  );
+
+  const renderPostItem = useCallback(
+    ({ item }) => (
+      <SocialPostCard
+        post={item}
+        onToggleLike={handleToggleLike}
+        onToggleSave={handleToggleSave}
+        onOpenComments={handleOpenComments}
+        onToggleFollow={handleToggleFollow}
+        onDeletePost={handleDeletePost}
+        onPressTag={handlePressTag}
+        onPressService={handlePressService}
+      />
+    ),
+    [
+      handleToggleLike,
+      handleToggleSave,
+      handleOpenComments,
+      handleToggleFollow,
+      handleDeletePost,
+      handlePressTag,
+      handlePressService,
+    ],
   );
 
   const renderBody = () => {
@@ -394,27 +648,23 @@ export default function SocialAppScreen({ navigation }) {
         ListHeaderComponent={renderHomeFeedHeader}
         contentContainerStyle={styles.feedListContent}
         showsVerticalScrollIndicator={false}
+        windowSize={7}
+        maxToRenderPerBatch={8}
+        initialNumToRender={6}
+        removeClippedSubviews={true}
+        onEndReached={handleLoadMoreFeed}
+        onEndReachedThreshold={0.4}
         refreshControl={
-          <RefreshControl
-            refreshing={isRefreshingFeed}
-            onRefresh={() => {
-              loadFeed(feedMode, true);
-              loadUnreadActivityCount();
-            }}
-          />
+          <RefreshControl refreshing={isRefreshingFeed} onRefresh={handleRefreshFeed} />
         }
-        renderItem={({ item }) => (
-          <SocialPostCard
-            post={item}
-            onToggleLike={handleToggleLike}
-            onToggleSave={handleToggleSave}
-            onOpenComments={(post) => setActiveCommentPost(post)}
-            onToggleFollow={handleToggleFollow}
-            onDeletePost={handleDeletePost}
-            onPressTag={handlePressTag}
-            onPressService={handlePressService}
-          />
-        )}
+        renderItem={renderPostItem}
+        ListFooterComponent={
+          feedQuery.isFetchingNextPage ? (
+            <View style={styles.feedLoader}>
+              <ActivityIndicator color="#0F172A" />
+            </View>
+          ) : null
+        }
         ListEmptyComponent={
           isLoadingFeed ? (
             <View style={styles.feedLoader}>
@@ -560,6 +810,19 @@ export default function SocialAppScreen({ navigation }) {
           </View>
         ) : null}
       </SafeAreaView>
+
+      {/* Thông báo nổi Social realtime */}
+      <FloatingToast
+        visible={Boolean(liveNotificationToast)}
+        tone="info"
+        title={liveNotificationToast?.title || ""}
+        message={liveNotificationToast?.message || ""}
+        onPress={() => {
+          setLiveNotificationToast(null);
+          setActiveTab("activity");
+        }}
+        onClose={() => setLiveNotificationToast(null)}
+      />
 
       {/* BottomSheet Tạo bài đăng mới */}
       <CreatePostBottomSheet

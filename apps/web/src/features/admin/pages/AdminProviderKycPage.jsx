@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckCircle2 } from "lucide-react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
+import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import adminKycService from "../services/adminKycService";
 import ProviderKycTable from "../components/ProviderKycTable";
 import KycDetailModal from "../components/KycDetailModal";
@@ -14,16 +16,13 @@ import KycRejectDialog from "../components/KycRejectDialog";
  * Sử dụng AdminLayout và thanh AdminSidebar dùng chung.
  */
 export default function AdminProviderKycPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "all";
   const [searchInput, setSearchInput, searchQuery] = useDebouncedUrlSearch(
     searchParams,
     setSearchParams,
   );
-
-  const [providers, setProviders] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [pendingCount, setPendingCount] = useState(0);
 
   useEffect(() => {
     if (!searchParams.has("status")) {
@@ -55,31 +54,42 @@ export default function AdminProviderKycPage() {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  const loadKycData = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await adminKycService.fetchKycProviders({
+  const { data: kycResponse, isLoading } = useQuery({
+    queryKey: queryKeys.adminKyc({ status: statusFilter, search: searchQuery }),
+    queryFn: () =>
+      adminKycService.fetchKycProviders({
         status: statusFilter,
         search: searchQuery,
-      });
-      setProviders(res.data || []);
-      if (res.meta?.pending_count !== undefined) {
-        setPendingCount(res.meta.pending_count);
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, searchQuery]);
+      }),
+    placeholderData: keepPreviousData,
+  });
 
-  useEffect(() => {
-    loadKycData();
-  }, [loadKycData]);
+  const providers = kycResponse?.data || [];
+  const pendingCount = kycResponse?.meta?.pending_count ?? 0;
+
+  const approveMutation = useMutation({
+    mutationFn: (id) => adminKycService.approveKyc(id),
+    onSuccess: (res) => {
+      showToast(res?.message || "Đã phê duyệt đối tác thành công!");
+      setSelectedProvider(null);
+      queryClient.invalidateQueries({ queryKey: ["admin", "kyc"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    },
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: ({ id, reason }) => adminKycService.rejectKyc(id, reason),
+    onSuccess: (res) => {
+      showToast(res?.message || "Đã gửi thông báo từ chối hồ sơ đối tác.");
+      setRejectingProvider(null);
+      setSelectedProvider(null);
+      queryClient.invalidateQueries({ queryKey: ["admin", "kyc"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    },
+  });
 
   const handleApprove = async (id) => {
-    const res = await adminKycService.approveKyc(id);
-    showToast(res.message || "Đã phê duyệt đối tác thành công!");
-    setSelectedProvider(null);
-    loadKycData();
+    await approveMutation.mutateAsync(id);
   };
 
   const handleRequestReject = (provider) => {
@@ -88,22 +98,17 @@ export default function AdminProviderKycPage() {
 
   const handleConfirmReject = async (reason) => {
     if (!rejectingProvider) return;
-    const res = await adminKycService.rejectKyc(rejectingProvider.id, reason);
-    showToast(res.message || "Đã gửi thông báo từ chối hồ sơ đối tác.");
-    setRejectingProvider(null);
-    setSelectedProvider(null);
-    loadKycData();
+    await rejectMutation.mutateAsync({ id: rejectingProvider.id, reason });
   };
 
   return (
     <AdminLayout pendingCount={pendingCount}>
-      {/* Toast thông báo nhanh */}
-      {toastMessage && (
-        <div className="fixed top-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg border border-slate-700 text-sm font-medium animate-in slide-in-from-top-2 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      <FloatingToast
+        open={Boolean(toastMessage)}
+        tone="success"
+        message={toastMessage || ""}
+        onClose={() => setToastMessage(null)}
+      />
 
       <div className="space-y-6">
         {/* Header trang KYC */}

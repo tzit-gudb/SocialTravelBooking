@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { initializeAuth, getReactNativePersistence, getAuth } from "firebase/auth";
 import ReactNativeAsyncStorage from "@react-native-async-storage/async-storage";
@@ -15,11 +16,15 @@ const firebaseConfig = {
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
 function getOrCreateAuth(firebaseApp) {
+  if (Platform.OS === "web") {
+    return getAuth(firebaseApp);
+  }
+
   try {
     return initializeAuth(firebaseApp, {
       persistence: getReactNativePersistence(ReactNativeAsyncStorage),
     });
-  } catch (_err) {
+  } catch {
     // Khi Hot Reload / Fast Refresh trong môi trường dev, lấy instance auth đã có sẵn
     return getAuth(firebaseApp);
   }

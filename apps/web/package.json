@@ -12,6 +12,7 @@
   "dependencies": {
     "@stb/shared-types": "workspace:*",
     "@stb/tokens": "workspace:*",
+    "@tanstack/react-query": "^5.108.4",
     "firebase": "^11.4.0",
     "jsqr": "^1.4.0",
     "laravel-echo": "^2.6.1",

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckCircle2, AlertCircle } from "lucide-react";
 import AdminLayout from "../layouts/AdminLayout";
+import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
 import AdminReportsTable from "../components/AdminReportsTable";
@@ -116,22 +116,12 @@ export default function AdminReportsPage() {
 
   return (
     <AdminLayout>
-      {toast && (
-        <div
-          className={`fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2 ${
-            toast.type === "error"
-              ? "bg-rose-950 text-white border-rose-800"
-              : "bg-slate-900 text-white border-slate-700"
-          }`}
-        >
-          {toast.type === "error" ? (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          )}
-          <span>{toast.message}</span>
-        </div>
-      )}
+      <FloatingToast
+        open={Boolean(toast)}
+        tone={toast?.type === "error" ? "error" : "success"}
+        message={toast?.message || ""}
+        onClose={() => setToast(null)}
+      />
 
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

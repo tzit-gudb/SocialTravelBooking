@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Enums\UserRole;
+use App\Events\CouponGranted;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\GrantCouponRequest;
 use App\Http\Requests\Admin\UpsertCouponRequest;
@@ -11,6 +12,7 @@ use App\Models\User;
 use App\Models\UserCoupon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class AdminCouponController extends Controller
 {
@@ -223,6 +225,11 @@ class AdminCouponController extends Controller
             );
             if ($record->wasRecentlyCreated) {
                 $newlyGranted++;
+                try {
+                    CouponGranted::dispatch($tourist->id, $coupon, $note);
+                } catch (\Throwable $e) {
+                    Log::warning('Không thể phát CouponGranted: '.$e->getMessage());
+                }
             }
         }
 

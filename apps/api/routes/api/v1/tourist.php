@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Public\CatalogController;
+use App\Http\Controllers\Api\V1\Tourist\AiTripPlannerController;
 use App\Http\Controllers\Api\V1\Tourist\TouristBookingController;
 use App\Http\Controllers\Api\V1\Tourist\TouristPaymentController;
 use App\Http\Controllers\Api\V1\Tourist\TouristProfileController;
@@ -31,3 +32,11 @@ Route::prefix('bookings')->group(function () {
 });
 
 Route::get('/coupons', [CatalogController::class, 'coupons']);
+
+// ── AI Trip Planner Endpoints (Gemini Function Calling + Hybrid Memory) ──
+Route::prefix('ai')->group(function () {
+    Route::post('/trip-planner', [AiTripPlannerController::class, 'chat'])->middleware('throttle:15,60');
+    Route::get('/sessions', [AiTripPlannerController::class, 'sessions']);
+    Route::get('/sessions/{id}', [AiTripPlannerController::class, 'showSession'])->whereNumber('id');
+    Route::delete('/sessions/{id}', [AiTripPlannerController::class, 'destroySession'])->whereNumber('id');
+});

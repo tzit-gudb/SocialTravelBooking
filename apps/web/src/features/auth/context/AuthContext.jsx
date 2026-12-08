@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import authService from "../services/authService";
 import { tokenStorage } from "../../../lib/apiClient";
+import { echo } from "../../../lib/echo";
 import { AuthContext, getDashboardRouteByRole } from "./authContextStore";
 
 export function AuthProvider({ children }) {
@@ -118,6 +119,11 @@ export function AuthProvider({ children }) {
   };
 
   const logout = async () => {
+    try {
+      echo.leaveAllChannels();
+    } catch {
+      // Bỏ qua nếu WebSocket chưa kết nối
+    }
     await authService.logout();
     setUser(null);
   };

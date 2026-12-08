@@ -1,19 +1,24 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckCircle2, AlertCircle } from "lucide-react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
+import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import ServiceModerationTable from "../components/ServiceModerationTable";
 import ServiceDetailReviewModal from "../components/ServiceDetailReviewModal";
 import ServiceRejectDialog from "../components/ServiceRejectDialog";
 import adminServiceModerationApi from "../services/adminServiceModerationApi";
+
+const DEFAULT_SERVICE_COUNTS = { pending_review: 0, active: 0, rejected: 0 };
 
 /**
  * Screen Orchestrator: Trang Kiểm duyệt Dịch vụ (Route: /admin/services)
  * Đồng bộ cấu trúc & ngôn ngữ thiết kế với AdminProviderKycPage.
  */
 export default function AdminServiceModerationPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "pending_review";
   const typeFilter = searchParams.get("type") || "all";
@@ -21,9 +26,6 @@ export default function AdminServiceModerationPage() {
     searchParams,
     setSearchParams,
   );
-
-  const [services, setServices] = useState([]);
-  const [counts, setCounts] = useState({ pending_review: 0, active: 0, rejected: 0 });
 
   useEffect(() => {
     if (!searchParams.has("status") || !searchParams.has("type")) {
@@ -51,9 +53,7 @@ export default function AdminServiceModerationPage() {
     );
   };
 
-  const [isLoading, setIsLoading] = useState(true);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [toast, setToast] = useState(null);
 
   const [detailService, setDetailService] = useState(null);
@@ -64,26 +64,49 @@ export default function AdminServiceModerationPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const loadServices = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await adminServiceModerationApi.listServices({
+  const { data: servicesResponse, isLoading } = useQuery({
+    queryKey: queryKeys.adminServices({ status: statusFilter, type: typeFilter, q: searchQuery }),
+    queryFn: () =>
+      adminServiceModerationApi.listServices({
         status: statusFilter,
         type: typeFilter,
         q: searchQuery,
-      });
-      setServices(res?.data || []);
-      if (res?.counts) setCounts(res.counts);
-    } catch (err) {
-      showToast("error", err?.message || "Không thể tải danh sách dịch vụ kiểm duyệt.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, typeFilter, searchQuery]);
+      }),
+    placeholderData: keepPreviousData,
+  });
 
-  useEffect(() => {
-    loadServices();
-  }, [loadServices]);
+  const services = servicesResponse?.data || [];
+  const counts = servicesResponse?.counts || DEFAULT_SERVICE_COUNTS;
+
+  const approveMutation = useMutation({
+    mutationFn: (serviceId) => adminServiceModerationApi.approveService(serviceId),
+    onSuccess: () => {
+      showToast("success", "Đã phê duyệt dịch vụ hiển thị công khai trên sàn.");
+      setDetailService(null);
+      queryClient.invalidateQueries({ queryKey: ["admin", "services"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    },
+    onError: (err) => {
+      showToast("error", err?.message || "Không thể phê duyệt dịch vụ.");
+    },
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: ({ serviceId, reason }) =>
+      adminServiceModerationApi.rejectService(serviceId, reason),
+    onSuccess: () => {
+      showToast("success", "Đã từ chối dịch vụ và gửi phản hồi cho đối tác.");
+      setRejectTarget(null);
+      setDetailService(null);
+      queryClient.invalidateQueries({ queryKey: ["admin", "services"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    },
+    onError: (err) => {
+      showToast("error", err?.message || "Không thể từ chối dịch vụ.");
+    },
+  });
+
+  const isSubmitting = approveMutation.isPending || rejectMutation.isPending;
 
   const handleReviewDetail = async (serviceSummary) => {
     setDetailService(serviceSummary);
@@ -98,56 +121,24 @@ export default function AdminServiceModerationPage() {
     }
   };
 
-  const handleApprove = async (serviceId) => {
-    setIsSubmitting(true);
-    try {
-      await adminServiceModerationApi.approveService(serviceId);
-      showToast("success", "Đã phê duyệt dịch vụ hiển thị công khai trên sàn.");
-      setDetailService(null);
-      await loadServices();
-    } catch (err) {
-      showToast("error", err?.message || "Không thể phê duyệt dịch vụ.");
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleApprove = (serviceId) => {
+    approveMutation.mutate(serviceId);
   };
 
-  const handleConfirmReject = async (serviceId, reason) => {
-    setIsSubmitting(true);
-    try {
-      await adminServiceModerationApi.rejectService(serviceId, reason);
-      showToast("success", "Đã từ chối dịch vụ và gửi phản hồi cho đối tác.");
-      setRejectTarget(null);
-      setDetailService(null);
-      await loadServices();
-    } catch (err) {
-      showToast("error", err?.message || "Không thể từ chối dịch vụ.");
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleConfirmReject = (serviceId, reason) => {
+    rejectMutation.mutate({ serviceId, reason });
   };
 
   const pendingCount = counts?.pending_review || 0;
 
   return (
     <AdminLayout>
-      {/* Toast thông báo nhanh */}
-      {toast && (
-        <div
-          className={`fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2 ${
-            toast.type === "error"
-              ? "bg-rose-950 text-white border-rose-800"
-              : "bg-slate-900 text-white border-slate-700"
-          }`}
-        >
-          {toast.type === "error" ? (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          )}
-          <span>{toast.message}</span>
-        </div>
-      )}
+      <FloatingToast
+        open={Boolean(toast)}
+        tone={toast?.type === "error" ? "error" : "success"}
+        message={toast?.message || ""}
+        onClose={() => setToast(null)}
+      />
 
       <div className="space-y-6">
         {/* Header trang Kiểm duyệt Dịch vụ */}

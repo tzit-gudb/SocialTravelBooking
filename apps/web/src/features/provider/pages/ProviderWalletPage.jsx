@@ -199,19 +199,30 @@ export default function ProviderWalletPage() {
     fetchTransactions();
   }, [fetchTransactions]);
 
-  // Realtime: lắng nghe thay đổi booking (Escrow) VÀ thay đổi trạng thái rút tiền (Admin / SePay out)
+  // Realtime qua PrivateChannel: lắng nghe Escrow (booking + wallet.balance.updated) & rút tiền (withdrawal.updated)
   useEffect(() => {
     if (!providerId) return undefined;
 
-    const bookingChannel = echo.channel(`provider.${providerId}.bookings`);
-    const walletChannel = echo.channel(`provider.${providerId}.wallet`);
+    const channel = echo.private(`provider.${providerId}`);
 
-    bookingChannel.listen(".booking.updated", () => {
+    const handleBookingUpdated = () => {
       fetchSummaryAndBanks();
       fetchTransactions();
-    });
+    };
 
-    walletChannel.listen(".withdrawal.updated", (payload) => {
+    const handleWalletBalanceUpdated = (payload) => {
+      if (typeof payload?.balance === "number" && typeof payload?.locked_balance === "number") {
+        setWallet((prev) => ({
+          ...prev,
+          balance: payload.balance,
+          locked_balance: payload.locked_balance,
+        }));
+      }
+      fetchSummaryAndBanks();
+      fetchTransactions();
+    };
+
+    const handleWithdrawalUpdated = (payload) => {
       fetchSummaryAndBanks();
       fetchWithdrawals();
       fetchTransactions();
@@ -227,11 +238,16 @@ export default function ProviderWalletPage() {
         );
         setTimeout(() => setSuccessToast(""), 6000);
       }
-    });
+    };
+
+    channel.listen(".booking.updated", handleBookingUpdated);
+    channel.listen(".wallet.balance.updated", handleWalletBalanceUpdated);
+    channel.listen(".withdrawal.updated", handleWithdrawalUpdated);
 
     return () => {
-      echo.leaveChannel(`provider.${providerId}.bookings`);
-      echo.leaveChannel(`provider.${providerId}.wallet`);
+      channel.stopListening(".booking.updated", handleBookingUpdated);
+      channel.stopListening(".wallet.balance.updated", handleWalletBalanceUpdated);
+      channel.stopListening(".withdrawal.updated", handleWithdrawalUpdated);
     };
   }, [providerId, fetchSummaryAndBanks, fetchWithdrawals, fetchTransactions]);
 

@@ -90,3 +90,44 @@
   );
   animation: stb-shimmer 1.4s ease-in-out infinite;
 }
+
+@keyframes stb-toast-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes stb-toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.stb-toast-enter {
+  animation: stb-toast-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.stb-toast-progress {
+  transform-origin: left center;
+  animation-name: stb-toast-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.group:hover .stb-toast-progress {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stb-toast-enter {
+    animation: none;
+  }
+}

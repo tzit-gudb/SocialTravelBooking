@@ -1,18 +1,30 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertCircle } from "lucide-react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
+import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import { echo } from "../../../lib/echo";
 import AdminBookingsTable from "../components/AdminBookingsTable";
 import BookingOversightModal from "../components/BookingOversightModal";
 import adminBookingApi from "../services/adminBookingApi";
 
+const DEFAULT_BOOKING_COUNTS = {
+  all: 0,
+  pending_payment: 0,
+  confirmed: 0,
+  checked_in: 0,
+  completed: 0,
+  cancelled: 0,
+};
+
 /**
  * Screen Orchestrator: Trang Giám sát Đơn đặt chỗ & Đối soát Ví (Route: /admin/bookings)
  */
 export default function AdminBookingsPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "all";
   const paymentFilter = searchParams.get("payment_status") || "all";
@@ -21,17 +33,6 @@ export default function AdminBookingsPage() {
     setSearchParams,
   );
 
-  const [bookings, setBookings] = useState([]);
-  const [counts, setCounts] = useState({
-    all: 0,
-    pending_payment: 0,
-    confirmed: 0,
-    checked_in: 0,
-    completed: 0,
-    cancelled: 0,
-  });
-
-  const [isLoading, setIsLoading] = useState(true);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [errorToast, setErrorToast] = useState(null);
   const [detailBooking, setDetailBooking] = useState(null);
@@ -63,49 +64,52 @@ export default function AdminBookingsPage() {
     });
   };
 
-  const loadBookings = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await adminBookingApi.listBookings({
+  const currentQueryKey = queryKeys.adminBookings({
+    status: statusFilter,
+    payment_status: paymentFilter,
+    q: searchQuery,
+  });
+
+  const { data: bookingsResponse, isLoading } = useQuery({
+    queryKey: currentQueryKey,
+    queryFn: () =>
+      adminBookingApi.listBookings({
         status: statusFilter,
         payment_status: paymentFilter,
         q: searchQuery,
-      });
-      setBookings(res?.data || []);
-      if (res?.counts) setCounts(res.counts);
-    } catch (err) {
-      setErrorToast(err?.message || "Không thể tải danh sách đơn đặt chỗ.");
-      setTimeout(() => setErrorToast(null), 4000);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, paymentFilter, searchQuery]);
+      }),
+    placeholderData: keepPreviousData,
+  });
+
+  const bookings = bookingsResponse?.data || [];
+  const counts = bookingsResponse?.counts || DEFAULT_BOOKING_COUNTS;
 
   useEffect(() => {
-    loadBookings();
-  }, [loadBookings]);
+    const channel = echo.private("admin.operations");
 
-  useEffect(() => {
-    const channel = echo.channel("admin.bookings");
-
-    channel.listen(".booking.updated", async (payload) => {
+    const handleBookingUpdated = async (payload) => {
       if (!payload?.booking_id) return;
 
-      setBookings((prev) =>
-        prev.map((item) =>
-          item.id === payload.booking_id
-            ? {
-                ...item,
-                status: payload.status || item.status,
-                checked_in_at: payload.checked_in_at ?? item.checked_in_at,
-                cancelled_at: payload.cancelled_at ?? item.cancelled_at,
-                cancel_reason: payload.cancel_reason ?? item.cancel_reason,
-              }
-            : item,
-        ),
-      );
+      queryClient.setQueriesData({ queryKey: ["admin", "bookings"] }, (old) => {
+        if (!old?.data) return old;
+        return {
+          ...old,
+          data: old.data.map((item) =>
+            item.id === payload.booking_id
+              ? {
+                  ...item,
+                  status: payload.status || item.status,
+                  checked_in_at: payload.checked_in_at ?? item.checked_in_at,
+                  cancelled_at: payload.cancelled_at ?? item.cancelled_at,
+                  cancel_reason: payload.cancel_reason ?? item.cancel_reason,
+                }
+              : item,
+          ),
+        };
+      });
 
-      loadBookings();
+      queryClient.invalidateQueries({ queryKey: ["admin", "bookings"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
 
       if (detailBookingIdRef.current === payload.booking_id) {
         try {
@@ -115,12 +119,14 @@ export default function AdminBookingsPage() {
           // Bỏ qua lỗi làm mới modal nền
         }
       }
-    });
+    };
+
+    channel.listen(".booking.updated", handleBookingUpdated);
 
     return () => {
-      echo.leaveChannel("admin.bookings");
+      channel.stopListening(".booking.updated", handleBookingUpdated);
     };
-  }, [loadBookings]);
+  }, [queryClient]);
 
   const handleViewDetail = async (bookingSummary) => {
     setDetailBooking(bookingSummary);
@@ -138,12 +144,12 @@ export default function AdminBookingsPage() {
 
   return (
     <AdminLayout>
-      {errorToast && (
-        <div className="fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg border bg-rose-950 text-white border-rose-800 text-sm font-medium flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          <span>{errorToast}</span>
-        </div>
-      )}
+      <FloatingToast
+        open={Boolean(errorToast)}
+        tone="error"
+        message={errorToast || ""}
+        onClose={() => setErrorToast(null)}
+      />
 
       <div className="space-y-6">
         <div>

@@ -1,61 +1,122 @@
-import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { AlertTriangle, Banknote, CheckCircle2, X } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import AdminSidebar from "../components/AdminSidebar";
+import { FloatingToastStack } from "../../../components/ui/FloatingToast";
 import { echo } from "../../../lib/echo";
 import { formatCurrencyVnd } from "../../provider/models/serviceFormModel";
 
 /**
  * Layout dùng chung cho toàn bộ các trang Quản trị viên (Admin).
- * Tích hợp lắng nghe sự kiện Realtime yêu cầu rút tiền để hiển thị thông báo nổi & đồng bộ Sidebar tức thời.
+ * Lắng nghe kênh bảo mật `private-admin.operations` cho Rút tiền, KYC, Kiểm duyệt dịch vụ & Báo cáo vi phạm.
  */
 export default function AdminLayout({ children, pendingCount }) {
-  const [liveAlert, setLiveAlert] = useState(null);
+  const queryClient = useQueryClient();
+  const [liveAlerts, setLiveAlerts] = useState([]);
+
+  const dismissAlert = useCallback((id) => {
+    setLiveAlerts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
   useEffect(() => {
-    const channel = echo.channel("admin.withdrawals");
-    let timerId = null;
+    const channel = echo.private("admin.operations");
+
+    const pushAlert = (nextAlert) => {
+      if (!nextAlert) return;
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setLiveAlerts((prev) => [...prev.slice(-2), { ...nextAlert, id }]);
+    };
 
     const handleWithdrawalEvent = (payload) => {
       window.dispatchEvent(new CustomEvent("stb:withdrawal-updated", { detail: payload }));
+      queryClient.invalidateQueries({ queryKey: ["admin", "withdrawals"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
 
       if (!payload?.request_code) return;
 
-      let nextAlert = null;
       if (payload.action === "created") {
-        nextAlert = {
+        pushAlert({
           tone: "info",
-          title: "Yêu cầu rút tiền mới!",
-          message: `${payload.provider_name || "Nhà cung cấp dịch vụ"} yêu cầu rút ${formatCurrencyVnd(payload.amount || 0)} (${payload.request_code})`,
-        };
+          title: "Yêu cầu rút tiền mới",
+          message: `${payload.provider_name || "Nhà cung cấp"} yêu cầu rút ${formatCurrencyVnd(payload.amount || 0)} (${payload.request_code}).`,
+          actionLabel: "Xem lệnh rút tiền",
+          href: "/admin/withdrawals",
+        });
       } else if (payload.action === "disputed") {
-        nextAlert = {
+        pushAlert({
           tone: "danger",
-          title: "NCC báo chưa nhận được khoản chi trả!",
-          message: `${payload.provider_name || "Nhà cung cấp dịch vụ"} phản hồi lệnh ${payload.request_code}.`,
-        };
+          title: "Đối tác báo chưa nhận tiền",
+          message: `${payload.provider_name || "Nhà cung cấp"} gửi phản hồi cho lệnh ${payload.request_code}.`,
+          actionLabel: "Kiểm tra ngay",
+          href: "/admin/withdrawals",
+        });
       } else if (payload.action === "completed") {
-        nextAlert = {
+        pushAlert({
           tone: "success",
-          title: "Phiên rút tiền đã hoàn tất",
-          message: `${payload.provider_name || "Nhà cung cấp dịch vụ"} đã xác nhận nhận ${formatCurrencyVnd(payload.amount || 0)} (${payload.request_code}).`,
-        };
+          title: "Hoàn tất đối soát rút tiền",
+          message: `${payload.provider_name || "Nhà cung cấp"} đã xác nhận nhận ${formatCurrencyVnd(payload.amount || 0)}.`,
+          actionLabel: "Mở lịch sử rút tiền",
+          href: "/admin/withdrawals",
+        });
       }
+    };
 
-      if (nextAlert) {
-        setLiveAlert(nextAlert);
-        if (timerId) clearTimeout(timerId);
-        timerId = setTimeout(() => setLiveAlert(null), 8000);
+    const handleKycEvent = (payload) => {
+      window.dispatchEvent(new CustomEvent("stb:kyc-updated", { detail: payload }));
+      queryClient.invalidateQueries({ queryKey: ["admin", "kyc"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+
+      if (payload?.action === "submitted") {
+        pushAlert({
+          tone: "info",
+          title: "Hồ sơ đối tác mới chờ duyệt",
+          message: `${payload.business_name || "Nhà cung cấp mới"} vừa gửi hồ sơ pháp lý.`,
+          actionLabel: "Thẩm định hồ sơ",
+          href: "/admin/providers?status=pending",
+        });
       }
+    };
+
+    const handleServiceModerationEvent = (payload) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "services"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+
+      if (payload?.action === "submitted") {
+        pushAlert({
+          tone: "info",
+          title: "Dịch vụ mới gửi kiểm duyệt",
+          message: `"${payload.service_name || "Dịch vụ"}" đang chờ phê duyệt mở bán.`,
+          actionLabel: "Xem dịch vụ",
+          href: "/admin/services?status=pending_review&type=all",
+        });
+      }
+    };
+
+    const handleContentReportEvent = (payload) => {
+      window.dispatchEvent(new CustomEvent("stb:report-updated", { detail: payload }));
+      queryClient.invalidateQueries({ queryKey: ["admin", "reports"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+
+      pushAlert({
+        tone: "warning",
+        title: "Báo cáo nội dung mới",
+        message: `${payload?.reason || "Nội dung cộng đồng cần kiểm duyệt"} (#${payload?.target_id || ""}).`,
+        actionLabel: "Mở hàng đợi kiểm duyệt",
+        href: "/admin/reports?status=pending&type=all",
+      });
     };
 
     channel.listen(".withdrawal.updated", handleWithdrawalEvent);
+    channel.listen(".kyc.status.updated", handleKycEvent);
+    channel.listen(".service.moderation.updated", handleServiceModerationEvent);
+    channel.listen(".content.report.created", handleContentReportEvent);
 
     return () => {
-      if (timerId) clearTimeout(timerId);
       channel.stopListening(".withdrawal.updated", handleWithdrawalEvent);
+      channel.stopListening(".kyc.status.updated", handleKycEvent);
+      channel.stopListening(".service.moderation.updated", handleServiceModerationEvent);
+      channel.stopListening(".content.report.created", handleContentReportEvent);
     };
-  }, []);
+  }, [queryClient]);
 
   return (
     <div className="min-h-screen bg-surface-base flex flex-col lg:flex-row">
@@ -65,48 +126,7 @@ export default function AdminLayout({ children, pendingCount }) {
         {children}
       </main>
 
-      {liveAlert ? (
-        <div
-          className={`fixed top-5 right-5 z-50 max-w-sm w-[calc(100vw-2.5rem)] p-4 rounded-2xl shadow-2xl border flex items-start gap-3 animate-in fade-in slide-in-from-top-3 ${
-            liveAlert.tone === "danger"
-              ? "bg-rose-950 text-white border-rose-700"
-              : liveAlert.tone === "success"
-                ? "bg-emerald-950 text-white border-emerald-700"
-                : "bg-slate-900 text-white border-teal-500/60"
-          }`}
-        >
-          <div className="mt-0.5 shrink-0">
-            {liveAlert.tone === "danger" ? (
-              <AlertTriangle className="w-5 h-5 text-rose-400" />
-            ) : liveAlert.tone === "success" ? (
-              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-            ) : (
-              <Banknote className="w-5 h-5 text-teal-400" />
-            )}
-          </div>
-          <div className="flex-1 min-w-0 space-y-1">
-            <div className="text-sm font-bold leading-snug">{liveAlert.title}</div>
-            <div className="text-xs text-slate-200 leading-relaxed">{liveAlert.message}</div>
-            <div className="pt-1">
-              <Link
-                to="/admin/withdrawals"
-                onClick={() => setLiveAlert(null)}
-                className="inline-flex items-center px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold text-white transition-colors"
-              >
-                Xử lý ngay →
-              </Link>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setLiveAlert(null)}
-            aria-label="Đóng thông báo"
-            className="p-1 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      ) : null}
+      <FloatingToastStack items={liveAlerts} onDismiss={dismissAlert} />
     </div>
   );
 }
