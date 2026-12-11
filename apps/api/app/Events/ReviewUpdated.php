@@ -11,7 +11,7 @@ use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Queued broadcast: non-blocking review updates and rating refreshes are
+ * Queued broadcast: non-blocking review updates and AI rating refreshes are
  * processed asynchronously via the queue worker.
  */
 class ReviewUpdated implements ShouldBroadcast
@@ -28,7 +28,9 @@ class ReviewUpdated implements ShouldBroadcast
 
     public int $providerId;
 
-    public int $rating;
+    public ?int $rating;
+
+    public ?float $aiOverallScore;
 
     public float $serviceRatingAvg;
 
@@ -41,7 +43,8 @@ class ReviewUpdated implements ShouldBroadcast
         $this->bookingId = (int) $review->booking_id;
         $this->serviceId = (int) $review->service_id;
         $this->providerId = (int) ($review->service?->provider_id ?? 0);
-        $this->rating = (int) $review->rating;
+        $this->rating = $review->rating !== null ? (int) $review->rating : null;
+        $this->aiOverallScore = $review->ai_overall_score !== null ? round((float) $review->ai_overall_score, 2) : null;
         $this->serviceRatingAvg = $serviceRatingAvg > 0
             ? $serviceRatingAvg
             : round((float) ($review->service?->rating_avg ?? 0), 2);
@@ -80,6 +83,7 @@ class ReviewUpdated implements ShouldBroadcast
             'service_id' => $this->serviceId,
             'provider_id' => $this->providerId,
             'rating' => $this->rating,
+            'ai_overall_score' => $this->aiOverallScore,
             'service_rating_avg' => $this->serviceRatingAvg,
         ];
     }

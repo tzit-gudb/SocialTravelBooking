@@ -116,7 +116,7 @@ class PublicServiceController extends Controller
                 'policies:id,name,slug,category,rule_key,rule_config,icon',
                 'promotions' => fn ($p) => $p->where('is_active', true)->with('holidayCampaign'),
             ])
-            ->withCount('reviews');
+            ->withCount(['reviews' => fn ($rv) => $rv->where('is_hidden', false)]);
 
         if ($search !== '') {
             $escaped = str_replace(['%', '_'], ['\\%', '\\_'], $search);
@@ -395,15 +395,18 @@ class PublicServiceController extends Controller
                     ->where('is_blocked', false)
                     ->orderBy('available_date')
                     ->limit(30),
-                'reviews' => fn ($rv) => $rv->with([
+                'reviews' => fn ($rv) => $rv->where('is_hidden', false)->with([
                     'user:id,email',
                     'user.touristProfile:id,user_id,name',
                     'user.socialProfile:id,user_id,display_name,avatar_url',
+                    'service:id,type',
+                    'aspectSentiments',
                 ])->latest()->limit(10),
+                'aspectSummaries',
                 'policies:id,name,slug,category,rule_key,rule_config,icon,description',
                 'promotions.holidayCampaign',
             ])
-            ->withCount('reviews')
+            ->withCount(['reviews' => fn ($rv) => $rv->where('is_hidden', false)])
             ->find($id);
 
         if (! $service) {
@@ -415,6 +418,9 @@ class PublicServiceController extends Controller
 
         $cover = $service->media->firstWhere('is_cover', true) ?? $service->media->first();
         $activePromotion = $this->resolveActivePromotion($service);
+        $transformedReviews = $service->reviews
+            ->map(fn ($rev) => $this->reviewService->transformReview($rev))
+            ->values();
 
         return response()->json([
             'success' => true,
@@ -426,6 +432,8 @@ class PublicServiceController extends Controller
                 'cover_image' => $cover?->url,
                 'active_promotion' => $activePromotion,
                 'policy_rules' => $this->bookingService->extractPolicyRules($service),
+                'reviews' => $transformedReviews,
+                'ai_review_summary' => $this->reviewService->formatServiceAiSummary($service),
             ]),
         ]);
     }

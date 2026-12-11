@@ -30,6 +30,7 @@ import {
   getServiceTypeLabel,
 } from "../models/exploreModel";
 import ServiceDetailGallery from "../components/ServiceDetailGallery";
+import ServiceAiReviewSummary from "../components/ServiceAiReviewSummary";
 import ServiceDetailReviews from "../components/ServiceDetailReviews";
 
 function DetailSkeleton({ onBack }) {
@@ -544,11 +545,18 @@ export default function ServiceDetailScreen({ navigation, route }) {
             </View>
           ) : null}
 
+          {/* Tóm tắt đánh giá từ AI (Điểm tổng + Điểm & Lý do từng khía cạnh) */}
+          <ServiceAiReviewSummary
+            summary={service?.ai_review_summary}
+            serviceType={service?.type}
+          />
+
           {/* Đánh giá từ khách hàng */}
           <ServiceDetailReviews
             ratingAvg={ratingScore}
             reviewsCount={reviewsCount}
             reviews={reviews}
+            serviceType={service?.type}
           />
         </View>
       </ScrollView>

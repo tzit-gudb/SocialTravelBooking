@@ -23,6 +23,52 @@ const REPLY_TABS = [
   { id: "replied", label: "Đã phản hồi" },
 ];
 
+const ASPECT_LABELS_BY_TYPE = {
+  hotel: {
+    FACILITIES_QUALITY: "Cơ sở vật chất & Phòng",
+    SERVICE: "Phục vụ",
+    LOCATION: "Vị trí",
+    PRICES: "Giá cả",
+    FOOD_EXPERIENCE: "Ẩm thực & Ăn sáng",
+    GENERAL: "Đánh giá chung",
+  },
+  homestay: {
+    FACILITIES_QUALITY: "Không gian & Tiện nghi",
+    SERVICE: "Chủ nhà & Phục vụ",
+    LOCATION: "Vị trí & View",
+    PRICES: "Giá cả",
+    FOOD_EXPERIENCE: "Ẩm thực & Tiện ích bếp",
+    GENERAL: "Đánh giá chung",
+  },
+  tour: {
+    FACILITIES_QUALITY: "Phương tiện & Tổ chức",
+    SERVICE: "Hướng dẫn viên & Phục vụ",
+    LOCATION: "Điểm đến & Lịch trình",
+    PRICES: "Giá cả",
+    FOOD_EXPERIENCE: "Ẩm thực & Trải nghiệm",
+    GENERAL: "Đánh giá chung",
+  },
+  vehicle: {
+    FACILITIES_QUALITY: "Chất lượng xe",
+    SERVICE: "Thái độ & Thủ tục",
+    LOCATION: "Điểm giao/nhận xe",
+    PRICES: "Giá thuê",
+    GENERAL: "Đánh giá chung",
+  },
+};
+
+function getAspectLabelVi(aspectKey, serviceType) {
+  const typeKey = String(serviceType || "hotel").toLowerCase();
+  const map = ASPECT_LABELS_BY_TYPE[typeKey] || ASPECT_LABELS_BY_TYPE.hotel;
+  return map[aspectKey] || aspectKey;
+}
+
+function getPolarityBadgeClass(polarity) {
+  if (polarity === "positive") return "bg-emerald-50 text-emerald-800 border-emerald-200";
+  if (polarity === "negative") return "bg-rose-50 text-rose-800 border-rose-200";
+  return "bg-amber-50 text-amber-800 border-amber-200";
+}
+
 function formatDateTimeVi(iso) {
   if (!iso) return "--";
   const d = new Date(iso);
@@ -301,7 +347,14 @@ export default function ProviderReviewsPage() {
                       </div>
 
                       <div className="flex items-center gap-3">
-                        {renderStars(rev.rating)}
+                        {rev.ai_overall_score ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                            {Number(rev.ai_overall_score).toFixed(1)}/5
+                          </span>
+                        ) : rev.rating ? (
+                          renderStars(rev.rating)
+                        ) : null}
                         <span className="text-xs text-ink-subtle inline-flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           {formatDateTimeVi(rev.created_at)}
@@ -309,10 +362,32 @@ export default function ProviderReviewsPage() {
                       </div>
                     </div>
 
-                    {rev.cleanliness_rating ||
-                    rev.service_rating ||
-                    rev.location_rating ||
-                    rev.value_rating ? (
+                    {/* Chip sắc thái & điểm mềm từng khía cạnh từ AI */}
+                    {Array.isArray(rev.aspect_sentiments) && rev.aspect_sentiments.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {rev.aspect_sentiments.map((sent) => (
+                          <span
+                            key={sent.aspect}
+                            className={`px-2.5 py-1 rounded-full border font-medium ${getPolarityBadgeClass(sent.polarity)}`}
+                          >
+                            {sent.label || getAspectLabelVi(sent.aspect, rev.service?.type)}:{" "}
+                            <strong>{Number(sent.soft_score).toFixed(1)}/5</strong>
+                          </span>
+                        ))}
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-semibold ${
+                            rev.is_recommended
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {rev.is_recommended ? "Sẽ giới thiệu" : "Chưa giới thiệu"}
+                        </span>
+                      </div>
+                    ) : rev.cleanliness_rating ||
+                      rev.service_rating ||
+                      rev.location_rating ||
+                      rev.value_rating ? (
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         {rev.cleanliness_rating ? (
                           <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-ink-body font-medium">
@@ -346,7 +421,23 @@ export default function ProviderReviewsPage() {
                       </div>
                     ) : null}
 
-                    {rev.pros || rev.cons ? (
+                    {rev.aspect_comments && Object.keys(rev.aspect_comments).length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {Object.entries(rev.aspect_comments).map(([aspectKey, text]) =>
+                          text ? (
+                            <div
+                              key={aspectKey}
+                              className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-ink-body"
+                            >
+                              <span className="font-semibold text-teal-800 block mb-0.5">
+                                {getAspectLabelVi(aspectKey, rev.service?.type)}
+                              </span>
+                              <span>{text}</span>
+                            </div>
+                          ) : null,
+                        )}
+                      </div>
+                    ) : rev.pros || rev.cons ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                         {rev.pros ? (
                           <div className="p-2.5 rounded-lg bg-emerald-50/50 border border-emerald-100 text-emerald-900">
@@ -367,11 +458,11 @@ export default function ProviderReviewsPage() {
                       <p className="text-sm text-ink-body leading-relaxed bg-slate-50/70 p-3.5 rounded-xl border border-slate-100">
                         {rev.content}
                       </p>
-                    ) : (
+                    ) : !(rev.aspect_comments && Object.keys(rev.aspect_comments).length > 0) ? (
                       <p className="text-xs italic text-ink-subtle">
-                        Du khách chỉ chấm điểm sao, không kèm nhận xét chữ.
+                        Du khách chưa để lại nhận xét chi tiết.
                       </p>
-                    )}
+                    ) : null}
 
                     {/* Phản hồi hiện tại hoặc form trả lời */}
                     {rev.provider_reply && !isEditing ? (

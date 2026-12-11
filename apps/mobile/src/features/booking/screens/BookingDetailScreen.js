@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useFocusEffect } from "@react-navigation/native";
 import {
   ActivityIndicator,
   Alert,
@@ -35,7 +36,7 @@ import { colors, radius, spacing } from "../../../theme/tokens";
 import { formatCurrencyVnd, getServiceTypeLabel } from "../../explore/models/exploreModel";
 import BookingStatusBadge from "../components/BookingStatusBadge";
 import CancelBookingModal from "../components/CancelBookingModal";
-import ReviewModal from "../components/ReviewModal";
+import { getAspectLabel } from "../models/reviewAspectConfig";
 import TouristQrTicketCard from "../../tourist/components/TouristQrTicketCard";
 import {
   canCancelBooking,
@@ -57,9 +58,8 @@ export default function BookingDetailScreen({ navigation, route }) {
   const [cancelling, setCancelling] = useState(false);
   const [confirmingCheckIn, setConfirmingCheckIn] = useState(false);
   const [requestingCheckout, setRequestingCheckout] = useState(false);
-  const [reviewModalVisible, setReviewModalVisible] = useState(false);
-  const [submittingReview, setSubmittingReview] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
+  const hasLoadedOnceRef = useRef(false);
 
   const loadDetail = useCallback(
     async (isRefresh = false) => {
@@ -95,9 +95,16 @@ export default function BookingDetailScreen({ navigation, route }) {
     [bookingId, bookingCode, contactPhone, isAuthenticated, initialBooking],
   );
 
-  useEffect(() => {
-    loadDetail(false);
-  }, [loadDetail]);
+  useFocusEffect(
+    useCallback(() => {
+      if (hasLoadedOnceRef.current) {
+        loadDetail(true);
+      } else {
+        hasLoadedOnceRef.current = true;
+        loadDetail(false);
+      }
+    }, [loadDetail]),
+  );
 
   useEffect(() => {
     const code = booking?.booking_code;
@@ -252,25 +259,13 @@ export default function BookingDetailScreen({ navigation, route }) {
     );
   };
 
-  const handleSubmitReview = async (reviewPayload) => {
-    if (!booking?.id || submittingReview) return;
-    setSubmittingReview(true);
-    try {
-      const result = await bookingService.submitReview(booking.id, reviewPayload);
-      const createdReview = result?.data?.review || reviewPayload;
-      setReviewModalVisible(false);
-      setBooking((prev) => ({
-        ...prev,
-        review: createdReview,
-        service_review: createdReview,
-        has_review: true,
-      }));
-      Alert.alert("Thành công", result.message);
-    } catch (err) {
-      Alert.alert("Không thể gửi đánh giá", err?.message || "Vui lòng thử lại sau.");
-    } finally {
-      setSubmittingReview(false);
-    }
+  const handleOpenWriteReview = () => {
+    if (!booking?.id) return;
+    navigation.navigate("WriteReview", {
+      booking,
+      service,
+      existingReview,
+    });
   };
 
   return (
@@ -578,49 +573,53 @@ export default function BookingDetailScreen({ navigation, route }) {
               <View style={styles.card}>
                 <View style={styles.reviewHeaderRow}>
                   <AppText style={styles.sectionTitle}>Đánh giá của bạn</AppText>
-                  <View style={styles.reviewStarPill}>
-                    <Star size={12} color="#F59E0B" fill="#F59E0B" />
-                    <AppText style={styles.reviewStarText}>{existingReview.rating}/5</AppText>
-                  </View>
+                  {existingReview.ai_overall_score || existingReview.rating ? (
+                    <View style={styles.reviewStarPill}>
+                      <Star size={12} color="#F59E0B" fill="#F59E0B" />
+                      <AppText style={styles.reviewStarText}>
+                        {existingReview.ai_overall_score
+                          ? `${Number(existingReview.ai_overall_score).toFixed(1)}/5`
+                          : `${existingReview.rating}/5`}
+                      </AppText>
+                    </View>
+                  ) : null}
                 </View>
-                {existingReview.cleanliness_rating ||
-                existingReview.service_rating ||
-                existingReview.location_rating ||
-                existingReview.value_rating ? (
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                    {existingReview.cleanliness_rating ? (
-                      <AppText style={styles.reviewEmptyText}>
-                        Vệ sinh: {existingReview.cleanliness_rating}/5
-                      </AppText>
-                    ) : null}
-                    {existingReview.service_rating ? (
-                      <AppText style={styles.reviewEmptyText}>
-                        · Phục vụ: {existingReview.service_rating}/5
-                      </AppText>
-                    ) : null}
-                    {existingReview.location_rating ? (
-                      <AppText style={styles.reviewEmptyText}>
-                        · Vị trí: {existingReview.location_rating}/5
-                      </AppText>
-                    ) : null}
-                    {existingReview.value_rating ? (
-                      <AppText style={styles.reviewEmptyText}>
-                        · Giá trị: {existingReview.value_rating}/5
-                      </AppText>
-                    ) : null}
-                  </View>
-                ) : null}
-                {existingReview.pros ? (
-                  <AppText style={styles.reviewContentText}>Ưu điểm: {existingReview.pros}</AppText>
-                ) : null}
-                {existingReview.cons ? (
-                  <AppText style={styles.reviewContentText}>
-                    Cần cải thiện: {existingReview.cons}
-                  </AppText>
-                ) : null}
+
                 {existingReview.content ? (
                   <AppText style={styles.reviewContentText}>{existingReview.content}</AppText>
                 ) : null}
+
+                {existingReview.aspect_comments &&
+                Object.keys(existingReview.aspect_comments).length > 0 ? (
+                  <View style={{ gap: 6 }}>
+                    {Object.entries(existingReview.aspect_comments).map(([aspectKey, text]) =>
+                      text ? (
+                        <AppText key={aspectKey} style={styles.reviewContentText}>
+                          <AppText style={{ fontWeight: "700", color: colors.inkPrimary }}>
+                            {getAspectLabel(aspectKey, service?.type)}:{" "}
+                          </AppText>
+                          {text}
+                        </AppText>
+                      ) : null,
+                    )}
+                  </View>
+                ) : null}
+
+                {!existingReview.aspect_comments && (existingReview.pros || existingReview.cons) ? (
+                  <>
+                    {existingReview.pros ? (
+                      <AppText style={styles.reviewContentText}>
+                        Ưu điểm: {existingReview.pros}
+                      </AppText>
+                    ) : null}
+                    {existingReview.cons ? (
+                      <AppText style={styles.reviewContentText}>
+                        Cần cải thiện: {existingReview.cons}
+                      </AppText>
+                    ) : null}
+                  </>
+                ) : null}
+
                 {existingReview.provider_reply ? (
                   <View style={styles.replyBox}>
                     <View style={styles.replyHeader}>
@@ -682,7 +681,7 @@ export default function BookingDetailScreen({ navigation, route }) {
               {canReviewBooking ? (
                 <Pressable
                   style={[styles.payBtn, { backgroundColor: "#F59E0B" }]}
-                  onPress={() => setReviewModalVisible(true)}
+                  onPress={handleOpenWriteReview}
                 >
                   <Star size={17} color="#FFFFFF" fill="#FFFFFF" />
                   <AppText style={styles.payBtnText}>
@@ -710,15 +709,6 @@ export default function BookingDetailScreen({ navigation, route }) {
         loading={cancelling}
         onClose={() => setCancelModalVisible(false)}
         onConfirm={handleConfirmCancel}
-      />
-
-      <ReviewModal
-        visible={reviewModalVisible}
-        serviceName={service?.name}
-        initialReview={existingReview}
-        loading={submittingReview}
-        onClose={() => setReviewModalVisible(false)}
-        onSubmit={handleSubmitReview}
       />
     </SafeAreaView>
   );

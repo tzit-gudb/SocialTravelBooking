@@ -72,30 +72,21 @@ export const bookingService = {
     };
   },
 
-  async submitReview(
-    bookingId,
-    {
-      rating,
-      cleanliness_rating,
-      service_rating,
-      location_rating,
-      value_rating,
-      pros = "",
-      cons = "",
-      is_recommended = true,
-      content = "",
-    },
-  ) {
+  async submitReview(bookingId, { content = "", aspect_comments = {}, is_recommended = true }) {
+    const cleanedAspects = {};
+    if (aspect_comments && typeof aspect_comments === "object") {
+      Object.entries(aspect_comments).forEach(([key, val]) => {
+        const trimmed = String(val || "").trim();
+        if (trimmed) {
+          cleanedAspects[key] = trimmed;
+        }
+      });
+    }
+
     const response = await apiClient.post(`/tourist/bookings/${bookingId}/review`, {
-      rating: Number(rating),
-      cleanliness_rating: cleanliness_rating ? Number(cleanliness_rating) : undefined,
-      service_rating: service_rating ? Number(service_rating) : undefined,
-      location_rating: location_rating ? Number(location_rating) : undefined,
-      value_rating: value_rating ? Number(value_rating) : undefined,
-      pros: String(pros || "").trim() || undefined,
-      cons: String(cons || "").trim() || undefined,
-      is_recommended: Boolean(is_recommended),
       content: String(content || "").trim() || undefined,
+      aspect_comments: Object.keys(cleanedAspects).length > 0 ? cleanedAspects : undefined,
+      is_recommended: Boolean(is_recommended),
     });
     return {
       data: response?.data || null,

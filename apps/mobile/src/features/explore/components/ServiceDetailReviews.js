@@ -4,6 +4,7 @@ import { MessageSquareQuote, Star } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import { colors, radius, spacing } from "../../../theme/tokens";
 import { formatRelativeTime, getRatingVerdict } from "../models/exploreModel";
+import { getAspectLabel } from "../../booking/models/reviewAspectConfig";
 
 function getInitials(name = "Du khách") {
   return name
@@ -15,9 +16,15 @@ function getInitials(name = "Du khách") {
 }
 
 /**
- * Khối Đánh giá & Nhận xét từ khách hàng trên màn hình Chi tiết Dịch vụ.
+ * Khối Đánh giá & Nhận xét chi tiết từ khách hàng trên màn hình Chi tiết Dịch vụ.
+ * Không hiển thị trạng thái chờ AI (AI chấm hoàn toàn ngầm phía sau).
  */
-export default function ServiceDetailReviews({ ratingAvg = 0, reviewsCount = 0, reviews = [] }) {
+export default function ServiceDetailReviews({
+  ratingAvg = 0,
+  reviewsCount = 0,
+  reviews = [],
+  serviceType = "hotel",
+}) {
   const score = Number(ratingAvg || 0);
 
   return (
@@ -41,6 +48,17 @@ export default function ServiceDetailReviews({ ratingAvg = 0, reviewsCount = 0, 
         <View style={styles.reviewsList}>
           {reviews.map((rev) => {
             const authorName = rev.user?.name || "Du khách";
+            const displayScore =
+              rev.ai_overall_score !== null && rev.ai_overall_score !== undefined
+                ? Number(rev.ai_overall_score).toFixed(1)
+                : rev.rating
+                  ? String(rev.rating)
+                  : null;
+            const aspectEntries =
+              rev.aspect_comments && typeof rev.aspect_comments === "object"
+                ? Object.entries(rev.aspect_comments).filter(([, v]) => String(v || "").trim())
+                : [];
+
             return (
               <View key={rev.id} style={styles.reviewItem}>
                 <View style={styles.reviewTop}>
@@ -59,41 +77,40 @@ export default function ServiceDetailReviews({ ratingAvg = 0, reviewsCount = 0, 
                     </AppText>
                   </View>
 
-                  <View style={styles.starChip}>
-                    <Star size={11} color="#F59E0B" fill="#F59E0B" />
-                    <AppText style={styles.starChipText}>{rev.rating}/5</AppText>
-                  </View>
+                  {displayScore ? (
+                    <View style={styles.starChip}>
+                      <Star size={11} color="#F59E0B" fill="#F59E0B" />
+                      <AppText style={styles.starChipText}>{displayScore}/5</AppText>
+                    </View>
+                  ) : null}
                 </View>
 
-                {rev.cleanliness_rating ||
-                rev.service_rating ||
-                rev.location_rating ||
-                rev.value_rating ? (
-                  <View style={styles.subRatingsRow}>
-                    {rev.cleanliness_rating ? (
-                      <AppText style={styles.subRatingChip}>
-                        Vệ sinh {rev.cleanliness_rating}/5
-                      </AppText>
-                    ) : null}
-                    {rev.service_rating ? (
-                      <AppText style={styles.subRatingChip}>Phục vụ {rev.service_rating}/5</AppText>
-                    ) : null}
-                    {rev.location_rating ? (
-                      <AppText style={styles.subRatingChip}>Vị trí {rev.location_rating}/5</AppText>
-                    ) : null}
-                    {rev.value_rating ? (
-                      <AppText style={styles.subRatingChip}>Giá trị {rev.value_rating}/5</AppText>
-                    ) : null}
+                {rev.content ? <AppText style={styles.reviewContent}>{rev.content}</AppText> : null}
+
+                {aspectEntries.length > 0 ? (
+                  <View style={styles.aspectCommentsBox}>
+                    {aspectEntries.map(([aspectKey, text]) => (
+                      <View key={aspectKey} style={styles.aspectCommentLine}>
+                        <AppText style={styles.aspectCommentLabel}>
+                          {getAspectLabel(aspectKey, serviceType)}
+                        </AppText>
+                        <AppText style={styles.aspectCommentText}>{text}</AppText>
+                      </View>
+                    ))}
                   </View>
                 ) : null}
 
-                {rev.pros ? (
-                  <AppText style={styles.reviewContent}>Ưu điểm: {rev.pros}</AppText>
+                {/* Tương thích hiển thị các đánh giá legacy trước nâng cấp */}
+                {aspectEntries.length === 0 && (rev.pros || rev.cons) ? (
+                  <>
+                    {rev.pros ? (
+                      <AppText style={styles.reviewContent}>Ưu điểm: {rev.pros}</AppText>
+                    ) : null}
+                    {rev.cons ? (
+                      <AppText style={styles.reviewContent}>Cần cải thiện: {rev.cons}</AppText>
+                    ) : null}
+                  </>
                 ) : null}
-                {rev.cons ? (
-                  <AppText style={styles.reviewContent}>Cần cải thiện: {rev.cons}</AppText>
-                ) : null}
-                {rev.content ? <AppText style={styles.reviewContent}>{rev.content}</AppText> : null}
 
                 {rev.provider_reply ? (
                   <View style={styles.replyBox}>
@@ -220,19 +237,26 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: colors.inkBody,
   },
-  subRatingsRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
+  aspectCommentsBox: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    padding: 10,
+    gap: 8,
   },
-  subRatingChip: {
-    fontSize: 11,
-    fontWeight: "600",
+  aspectCommentLine: {
+    gap: 2,
+  },
+  aspectCommentLabel: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: colors.brandPrimary,
+  },
+  aspectCommentText: {
+    fontSize: 13,
+    lineHeight: 18.5,
     color: colors.inkBody,
-    backgroundColor: "#E2E8F0",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
   },
   replyBox: {
     backgroundColor: "#F0F9FF",

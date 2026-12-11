@@ -30,6 +30,8 @@ class Service extends Model
         'includes',
         'excludes',
         'rating_avg',
+        'ai_review_summary',
+        'ai_summary_updated_at',
         'total_bookings',
         'rejection_reason',
     ];
@@ -39,6 +41,7 @@ class Service extends Model
         return [
             'base_price' => 'decimal:2',
             'rating_avg' => 'float',
+            'ai_summary_updated_at' => 'datetime',
             'amenities' => 'array',
             'includes' => 'array',
             'excludes' => 'array',
@@ -98,6 +101,11 @@ class Service extends Model
     public function reviews(): HasMany
     {
         return $this->hasMany(Review::class)->latest();
+    }
+
+    public function aspectSummaries(): HasMany
+    {
+        return $this->hasMany(ServiceAspectSummary::class);
     }
 
     public function policies(): BelongsToMany

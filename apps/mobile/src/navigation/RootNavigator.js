@@ -10,6 +10,7 @@ import HolidayCampaignsScreen from "../features/explore/screens/HolidayCampaigns
 import RoomTypeDetailScreen from "../features/explore/screens/RoomTypeDetailScreen";
 import BookingCheckoutScreen from "../features/booking/screens/BookingCheckoutScreen";
 import BookingDetailScreen from "../features/booking/screens/BookingDetailScreen";
+import WriteReviewScreen from "../features/booking/screens/WriteReviewScreen";
 import SepayPaymentScreen from "../features/booking/screens/SepayPaymentScreen";
 import PaymentSuccessScreen from "../features/booking/screens/PaymentSuccessScreen";
 import ProfileScreen from "../features/tourist/screens/ProfileScreen";
@@ -67,6 +68,11 @@ export default function RootNavigator() {
       <Stack.Screen
         name="BookingDetail"
         component={BookingDetailScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="WriteReview"
+        component={WriteReviewScreen}
         options={{ headerShown: false }}
       />
       <Stack.Screen

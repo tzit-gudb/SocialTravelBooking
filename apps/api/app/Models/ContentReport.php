@@ -16,6 +16,9 @@ class ContentReport extends Model
         'reportable_id',
         'reason',
         'status',
+        'source',
+        'ai_label',
+        'ai_toxic_prob',
         'resolved_by',
         'resolution_note',
         'resolved_at',
@@ -24,6 +27,7 @@ class ContentReport extends Model
     protected function casts(): array
     {
         return [
+            'ai_toxic_prob' => 'float',
             'resolved_at' => 'datetime',
         ];
     }
