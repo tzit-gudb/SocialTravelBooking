@@ -8,13 +8,20 @@ use App\Models\HolidayCampaign;
 use App\Models\ProviderProfile;
 use App\Models\Service;
 use App\Models\ServicePromotion;
+use App\Services\CampaignLifecycleService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class ProviderCampaignController extends Controller
 {
+    public function __construct(
+        private readonly CampaignLifecycleService $campaignLifecycle
+    ) {}
+
     public function index(Request $request): JsonResponse
     {
+        $this->campaignLifecycle->sync();
+
         $provider = ProviderProfile::where('user_id', $request->user()->id)->first();
         if (! $provider) {
             return response()->json([
@@ -104,6 +111,15 @@ class ProviderCampaignController extends Controller
                 'success' => false,
                 'message' => 'Chương trình khuyến mãi không tồn tại hoặc đã kết thúc.',
             ], 404);
+        }
+
+        if ($campaign->ends_at && $campaign->ends_at->isPast()) {
+            $this->campaignLifecycle->sync(force: true);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Chương trình khuyến mãi đã hết hạn, không thể đăng ký thêm dịch vụ.',
+            ], 422);
         }
 
         $validated = $request->validate([

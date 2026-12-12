@@ -15,10 +15,14 @@ use App\Models\HolidayCampaign;
 use App\Models\Location;
 use App\Models\Post;
 use App\Models\ProviderProfile;
+use App\Models\Review;
 use App\Models\Service;
 use App\Models\ServiceInclusion;
 use App\Models\ServicePolicy;
+use App\Models\ServicePromotion;
 use App\Models\User;
+use App\Models\Wallet;
+use App\Models\WithdrawalRequest;
 use App\Services\AppCacheService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
@@ -97,15 +101,53 @@ class AppServiceProvider extends ServiceProvider
             $modelClass::deleted($invalidate);
         }
 
-        // Các model tác động đến KPI/biểu đồ Admin Dashboard (và số lượng dịch vụ active theo điểm đến)
+        // Các model tác động đến KPI/biểu đồ Dashboard & Badge Sidebar (Admin + Provider)
         $dashboardModels = [
-            Service::class => [AppCacheService::NS_ADMIN_DASHBOARD, AppCacheService::NS_CATALOG_LOCATIONS],
-            Booking::class => [AppCacheService::NS_ADMIN_DASHBOARD],
-            ProviderProfile::class => [AppCacheService::NS_ADMIN_DASHBOARD],
+            Service::class => [
+                AppCacheService::NS_ADMIN_DASHBOARD,
+                AppCacheService::NS_ADMIN_BADGES,
+                AppCacheService::NS_PROVIDER_DASHBOARD,
+                AppCacheService::NS_PROVIDER_BADGES,
+                AppCacheService::NS_CATALOG_LOCATIONS,
+            ],
+            Booking::class => [
+                AppCacheService::NS_ADMIN_DASHBOARD,
+                AppCacheService::NS_ADMIN_BADGES,
+                AppCacheService::NS_PROVIDER_DASHBOARD,
+                AppCacheService::NS_PROVIDER_BADGES,
+            ],
+            ProviderProfile::class => [
+                AppCacheService::NS_ADMIN_DASHBOARD,
+                AppCacheService::NS_ADMIN_BADGES,
+            ],
             User::class => [AppCacheService::NS_ADMIN_DASHBOARD],
             Post::class => [AppCacheService::NS_ADMIN_DASHBOARD],
-            ContentReport::class => [AppCacheService::NS_ADMIN_DASHBOARD],
+            ContentReport::class => [
+                AppCacheService::NS_ADMIN_DASHBOARD,
+                AppCacheService::NS_ADMIN_BADGES,
+            ],
             Coupon::class => [AppCacheService::NS_ADMIN_DASHBOARD],
+            Review::class => [
+                AppCacheService::NS_PROVIDER_DASHBOARD,
+                AppCacheService::NS_PROVIDER_BADGES,
+            ],
+            Wallet::class => [
+                AppCacheService::NS_PROVIDER_DASHBOARD,
+            ],
+            WithdrawalRequest::class => [
+                AppCacheService::NS_ADMIN_DASHBOARD,
+                AppCacheService::NS_ADMIN_BADGES,
+                AppCacheService::NS_PROVIDER_DASHBOARD,
+                AppCacheService::NS_PROVIDER_BADGES,
+            ],
+            HolidayCampaign::class => [
+                AppCacheService::NS_PROVIDER_DASHBOARD,
+                AppCacheService::NS_PROVIDER_BADGES,
+            ],
+            ServicePromotion::class => [
+                AppCacheService::NS_PROVIDER_DASHBOARD,
+                AppCacheService::NS_PROVIDER_BADGES,
+            ],
         ];
 
         foreach ($dashboardModels as $modelClass => $namespaces) {

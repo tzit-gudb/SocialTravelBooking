@@ -45,6 +45,7 @@ class TransactionalMailService
                 'remaining_amount_formatted' => $this->formatVnd((float) $booking->remaining_amount),
                 'cancellation_policy' => $policySummary,
                 'qr_png_base64' => $this->buildCheckinQrPngBase64($booking),
+                'app_url' => $this->touristAppUrl(),
             ];
 
             $this->queueSafely($touristEmail, new BookingConfirmedTicketMail($ticket), 'BookingConfirmedTicketMail');
@@ -122,6 +123,7 @@ class TransactionalMailService
             'badge_label' => $badgeLabel,
             'headline' => $headline,
             'refund_note' => $refundNote,
+            'app_url' => $this->touristAppUrl(),
         ];
 
         $this->queueSafely($touristEmail, new BookingCancelledMail($info), "BookingCancelledMail:{$cancelType}");
@@ -157,6 +159,7 @@ class TransactionalMailService
             'schedule_label' => $this->formatScheduleLabel($booking),
             'checkin_time' => $checkinTime,
             'qr_png_base64' => $this->buildCheckinQrPngBase64($booking),
+            'app_url' => $this->touristAppUrl(),
         ];
 
         return $this->queueSafely($touristEmail, new TripReminderMail($reminder), 'TripReminderMail');
@@ -180,7 +183,7 @@ class TransactionalMailService
             'contact_name' => $booking->contact_name ?: 'Quý khách',
             'service_name' => $booking->service?->name ?? 'dịch vụ của chúng tôi',
             'provider_name' => $booking->provider?->business_name ?? 'Đối tác Social Travel Booking',
-            'review_url' => $this->portalUrl('/bookings/'.$booking->booking_code.'?review=1'),
+            'review_url' => $this->touristAppUrl(),
         ];
 
         return $this->queueSafely($touristEmail, new PostTripReviewPromptMail($prompt), 'PostTripReviewPromptMail');
@@ -310,11 +313,26 @@ class TransactionalMailService
         return number_format(round($amount), 0, ',', '.').' đ';
     }
 
-    public function portalUrl(string $path): string
+    public function portalUrl(string $path = ''): string
     {
-        $base = rtrim((string) config('app.frontend_url', config('app.url', 'http://localhost:5173')), '/');
+        $base = rtrim((string) config('app.frontend_url', 'https://portal.socialtravelbooking.id.vn'), '/');
+        if ($base === '' || str_contains($base, 'localhost') || str_contains($base, '127.0.0.1')) {
+            $base = 'https://portal.socialtravelbooking.id.vn';
+        }
+        $cleanPath = ltrim($path, '/');
 
-        return $base.'/'.ltrim($path, '/');
+        return $cleanPath !== '' ? $base.'/'.$cleanPath : $base;
+    }
+
+    public function touristAppUrl(string $path = ''): string
+    {
+        $base = rtrim((string) config('app.mobile_app_url', 'https://socialtravelbooking.id.vn'), '/');
+        if ($base === '' || str_contains($base, 'localhost') || str_contains($base, '127.0.0.1')) {
+            $base = 'https://socialtravelbooking.id.vn';
+        }
+        $cleanPath = ltrim($path, '/');
+
+        return $cleanPath !== '' ? $base.'/'.$cleanPath : $base;
     }
 
     private function resolveBookingRecipientEmail(Booking $booking): ?string

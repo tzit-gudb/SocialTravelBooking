@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Events\ContentReportUpdated;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ResolveReportRequest;
 use App\Models\Comment;
@@ -158,6 +159,12 @@ class AdminReportController extends Controller
             'resolution_note' => $note,
             'resolved_at' => now(),
         ]);
+
+        try {
+            ContentReportUpdated::dispatch($report->fresh(), $action);
+        } catch (\Throwable) {
+            // Không làm gián đoạn phản hồi HTTP nếu Reverb tạm offline
+        }
 
         return response()->json([
             'success' => true,

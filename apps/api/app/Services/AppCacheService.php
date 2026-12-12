@@ -9,6 +9,12 @@ class AppCacheService
 {
     public const NS_ADMIN_DASHBOARD = 'admin_dashboard';
 
+    public const NS_PROVIDER_DASHBOARD = 'provider_dashboard';
+
+    public const NS_ADMIN_BADGES = 'admin_badges';
+
+    public const NS_PROVIDER_BADGES = 'provider_badges';
+
     public const NS_CATALOG_LOCATIONS = 'catalog_locations';
 
     public const NS_CATALOG_CATEGORIES = 'catalog_categories';
@@ -57,6 +63,13 @@ class AppCacheService
     public static function invalidateAdminDashboard(): void
     {
         self::invalidate(self::NS_ADMIN_DASHBOARD);
+        self::invalidate(self::NS_ADMIN_BADGES);
+    }
+
+    public static function invalidateProviderDashboard(): void
+    {
+        self::invalidate(self::NS_PROVIDER_DASHBOARD);
+        self::invalidate(self::NS_PROVIDER_BADGES);
     }
 
     public static function invalidateAllCatalogs(): void

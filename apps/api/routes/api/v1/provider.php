@@ -3,9 +3,11 @@
 use App\Http\Controllers\Api\V1\Provider\AiTourController;
 use App\Http\Controllers\Api\V1\Provider\HotelRoomTypeController;
 use App\Http\Controllers\Api\V1\Provider\KycController;
+use App\Http\Controllers\Api\V1\Provider\ProviderBadgeController;
 use App\Http\Controllers\Api\V1\Provider\ProviderBankAccountController;
 use App\Http\Controllers\Api\V1\Provider\ProviderBookingController;
 use App\Http\Controllers\Api\V1\Provider\ProviderCampaignController;
+use App\Http\Controllers\Api\V1\Provider\ProviderDashboardController;
 use App\Http\Controllers\Api\V1\Provider\ProviderProfileController;
 use App\Http\Controllers\Api\V1\Provider\ProviderReviewController;
 use App\Http\Controllers\Api\V1\Provider\ProviderWalletController;
@@ -17,6 +19,11 @@ use Illuminate\Support\Facades\Route;
 Route::get('/ping', function () {
     return response()->json(['message' => 'Provider module endpoints active']);
 });
+
+// ── Provider Dashboard & Realtime Sidebar Badges ────────────────
+Route::get('/badges', [ProviderBadgeController::class, 'index']);
+Route::get('/dashboard', [ProviderDashboardController::class, 'overview']);
+Route::get('/dashboard/chart', [ProviderDashboardController::class, 'chart']);
 
 // ── Provider Profile & Wallet Endpoints ─────────────────────────
 Route::get('/profile', [ProviderProfileController::class, 'show']);

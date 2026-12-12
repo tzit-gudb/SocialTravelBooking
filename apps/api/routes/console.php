@@ -38,9 +38,9 @@ Schedule::command('mail:send-review-prompts')
     ->hourly()
     ->withoutOverlapping();
 
-// 5. Đồng bộ trạng thái chiến dịch khuyến mãi & dọn tệp media mồ côi hằng ngày
+// 5. Đồng bộ trạng thái chiến dịch khuyến mãi mỗi 5 phút & dọn tệp media mồ côi hằng ngày
 Schedule::command('campaigns:sync-status')
-    ->dailyAt('00:05')
+    ->everyFiveMinutes()
     ->withoutOverlapping();
 
 Schedule::command('media:cleanup-orphans')

@@ -34,6 +34,7 @@ x-laravel-common: &laravel-common
     REVERB_SCHEME: http
     APP_URL: https://api.socialtravelbooking.id.vn
     FRONTEND_URL: https://portal.socialtravelbooking.id.vn
+    MOBILE_APP_URL: https://socialtravelbooking.id.vn
     AI_SERVICE_ENABLED: "true"
     AI_SERVICE_URL: http://ai-service:8001
     AI_SERVICE_TIMEOUT: "15"
@@ -115,6 +116,7 @@ services:
       REVERB_SCHEME: http
       APP_URL: https://api.socialtravelbooking.id.vn
       FRONTEND_URL: https://portal.socialtravelbooking.id.vn
+      MOBILE_APP_URL: https://socialtravelbooking.id.vn
       AI_SERVICE_ENABLED: "true"
       AI_SERVICE_URL: http://ai-service:8001
       AI_SERVICE_TIMEOUT: "15"

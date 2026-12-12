@@ -14,6 +14,7 @@ use App\Models\Location;
 use App\Models\ServiceInclusion;
 use App\Models\ServicePolicy;
 use App\Services\AppCacheService;
+use App\Services\CampaignLifecycleService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -229,13 +230,14 @@ class CatalogController extends Controller
      */
     public function campaigns(): JsonResponse
     {
+        app(CampaignLifecycleService::class)->sync();
+
         $campaigns = AppCacheService::remember(
             AppCacheService::NS_CATALOG_CAMPAIGNS,
             'active',
             self::CAMPAIGN_TTL,
             fn () => HolidayCampaign::query()
-                ->where('status', 'active')
-                ->where('ends_at', '>=', now())
+                ->currentlyActive()
                 ->orderByDesc('priority')
                 ->orderBy('starts_at')
                 ->get()

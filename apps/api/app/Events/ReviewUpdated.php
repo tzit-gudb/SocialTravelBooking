@@ -6,15 +6,15 @@ use App\Models\Review;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
-use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Queued broadcast: non-blocking review updates and AI rating refreshes are
- * processed asynchronously via the queue worker.
+ * Immediate broadcast so Provider sidebar badges, dashboard, and review list
+ * update instantaneously when tourists post/update reviews or AI completes scoring.
  */
-class ReviewUpdated implements ShouldBroadcast
+class ReviewUpdated implements ShouldBroadcastNow
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 

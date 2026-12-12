@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Admin\AdminAmenityController;
+use App\Http\Controllers\Api\V1\Admin\AdminBadgeController;
 use App\Http\Controllers\Api\V1\Admin\AdminBookingController;
 use App\Http\Controllers\Api\V1\Admin\AdminBusinessTypeController;
 use App\Http\Controllers\Api\V1\Admin\AdminCategoryController;
@@ -116,6 +117,7 @@ Route::prefix('reports')->group(function () {
 });
 
 // Phân hệ Tổng quan Vận hành & Giám sát Đơn đặt chỗ / Đối soát Ví (Task #56)
+Route::get('/badges', [AdminBadgeController::class, 'index']);
 Route::get('/dashboard', [AdminDashboardController::class, 'overview']);
 Route::get('/dashboard/chart', [AdminDashboardController::class, 'chart']);
 Route::prefix('bookings')->group(function () {
