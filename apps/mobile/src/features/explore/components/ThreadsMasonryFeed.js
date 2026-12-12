@@ -1,101 +1,132 @@
 ﻿import React, { useMemo } from "react";
 import { Image, Pressable, StyleSheet, View } from "react-native";
-import { ChevronRight, Heart, MapPin, MessageCircle, Repeat2 } from "lucide-react-native";
+import {
+  BadgeCheck,
+  ChevronRight,
+  Compass,
+  Heart,
+  MapPin,
+  MessageCircle,
+} from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
+import SocialAvatar from "../../social/components/SocialAvatar";
+import { resolveMediaUrl } from "../../../lib/apiClient";
 import { colors, radius, spacing } from "../../../theme/tokens";
 import { formatRelativeTime } from "../models/exploreModel";
 
-function getInitials(name = "Du khách") {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(-2)
-    .map((p) => p[0]?.toUpperCase() || "")
-    .join("");
+const MAX_FEATURED_POSTS = 6;
+
+function resolvePostCover(post) {
+  const mediaList = Array.isArray(post?.media) ? post.media : [];
+  const first = mediaList[0] || post?.cover_media || null;
+  const rawUrl = first?.thumbnail_url || first?.url || first?.media_url || null;
+  const uri = rawUrl ? resolveMediaUrl(rawUrl) : null;
+  const totalCount = Math.max(Number(post?.media_count || 0), mediaList.length);
+  return { uri, extraCount: totalCount > 1 ? totalCount - 1 : 0 };
 }
 
-function makeHandle(name = "traveler") {
-  return name
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]/g, "")
-    .slice(0, 14);
-}
-
-function ThreadsMasonryCard({ post, onPressPost, onPressService }) {
-  const firstMedia = Array.isArray(post.media) && post.media.length > 0 ? post.media[0] : null;
-  const hasImage = Boolean(firstMedia?.media_url);
-  const authorName = post.author?.name || "Tín đồ du lịch";
-  const handle = `@${makeHandle(authorName)}`;
+function FeaturedPostCompactCard({ post, onPressPost, onPressService }) {
+  const { uri: coverUri, extraCount } = resolvePostCover(post);
+  const hasImage = Boolean(coverUri);
+  const displayName = post.author?.display_name || post.author?.name || "Tín đồ du lịch";
+  const isVerified = Boolean(post.author?.is_verified);
+  const serviceName = post.service?.name || post.service?.title || null;
+  const locationName = post.location_name ? String(post.location_name).trim() : null;
+  const tags = Array.isArray(post.tags) ? post.tags.slice(0, 2) : [];
 
   return (
     <Pressable
       onPress={() => onPressPost?.(post)}
-      style={({ pressed }) => [styles.threadCard, pressed && { opacity: 0.94 }]}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
       accessibilityRole="button"
     >
-      {/* Header mang vibe Threads: Avatar + @handle + thời gian tương đối */}
-      <View style={styles.threadHeader}>
-        <View style={styles.avatarColumn}>
-          {post.author?.avatar_url ? (
-            <Image source={{ uri: post.author.avatar_url }} style={styles.avatarImg} />
-          ) : (
-            <View style={styles.avatarFallback}>
-              <AppText style={styles.avatarFallbackText}>{getInitials(authorName)}</AppText>
+      {/* Ảnh bài viết thu gọn tỷ lệ sắc nét + badge +N ảnh */}
+      {hasImage ? (
+        <View style={styles.mediaWrapper}>
+          <Image source={{ uri: coverUri }} style={styles.mediaImage} resizeMode="cover" />
+          {extraCount > 0 ? (
+            <View style={styles.multiBadge}>
+              <AppText style={styles.multiBadgeText}>+{extraCount}</AppText>
             </View>
-          )}
-          {/* Đường kẻ thread dọc tinh tế */}
-          <View style={styles.threadLine} />
+          ) : null}
+          {locationName ? (
+            <View style={styles.locationOverlay}>
+              <MapPin size={10} color="#FFFFFF" />
+              <AppText style={styles.locationOverlayText} numberOfLines={1}>
+                {locationName}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={styles.cardBody}>
+        {/* Header tác giả siêu gọn: Avatar + Tên + tick xanh + thời gian */}
+        <View style={styles.authorRow}>
+          <SocialAvatar uri={post.author?.avatar_url} name={displayName} size={22} />
+          <View style={styles.authorTextCol}>
+            <View style={styles.authorNameRow}>
+              <AppText style={styles.authorName} numberOfLines={1}>
+                {displayName}
+              </AppText>
+              {isVerified ? <BadgeCheck size={12} color={colors.brandPrimary} /> : null}
+            </View>
+          </View>
+          <AppText style={styles.timeText}>{formatRelativeTime(post.created_at)}</AppText>
         </View>
 
-        <View style={styles.threadContentCol}>
-          <View style={styles.authorMetaRow}>
-            <AppText style={styles.handleText} numberOfLines={1}>
-              {handle}
-            </AppText>
-            <AppText style={styles.timeText}>{formatRelativeTime(post.created_at)}</AppText>
-          </View>
-
-          <AppText style={styles.postBodyText} numberOfLines={hasImage ? 4 : 6}>
+        {/* Nội dung bài viết thu gọn giữ khung nhìn thoáng */}
+        {post.content ? (
+          <AppText style={styles.captionText} numberOfLines={hasImage ? 2 : 4}>
             {post.content}
           </AppText>
-        </View>
-      </View>
+        ) : null}
 
-      {/* Nếu có ảnh đính kèm thì thẻ sẽ lớn hơn rõ rệt (tạo nhịp Masonry tự nhiên) */}
-      {hasImage ? (
-        <View style={styles.mediaBox}>
-          <Image
-            source={{ uri: firstMedia.media_url }}
-            style={styles.mediaImage}
-            resizeMode="cover"
-          />
-        </View>
-      ) : null}
+        {/* Nếu bài không có ảnh nhưng có vị trí check-in */}
+        {!hasImage && locationName ? (
+          <View style={styles.locationInlineRow}>
+            <MapPin size={11} color={colors.inkSubtle} />
+            <AppText style={styles.locationInlineText} numberOfLines={1}>
+              {locationName}
+            </AppText>
+          </View>
+        ) : null}
 
-      {/* Dịch vụ gắn kèm (nếu có) */}
-      {post.service?.title ? (
-        <Pressable style={styles.serviceAttachPill} onPress={() => onPressService?.(post.service)}>
-          <MapPin size={11} color={colors.brandPrimary} />
-          <AppText style={styles.serviceAttachText} numberOfLines={1}>
-            {post.service.title}
-          </AppText>
-        </Pressable>
-      ) : null}
+        {/* Thẻ dịch vụ gắn kèm (bấm để xem chi tiết dịch vụ) */}
+        {serviceName ? (
+          <Pressable
+            style={({ pressed }) => [styles.serviceChip, pressed && { opacity: 0.78 }]}
+            onPress={() => onPressService?.(post.service)}
+            hitSlop={4}
+          >
+            <Compass size={11} color={colors.brandPrimary} />
+            <AppText style={styles.serviceChipText} numberOfLines={1}>
+              {serviceName}
+            </AppText>
+          </Pressable>
+        ) : null}
 
-      {/* Thanh tương tác tối giản chuẩn Threads */}
-      <View style={styles.actionRow}>
-        <View style={styles.actionItem}>
-          <Heart size={14} color={colors.inkBody} />
-          <AppText style={styles.actionCount}>{post.likes_count || 0}</AppText>
-        </View>
-        <View style={styles.actionItem}>
-          <MessageCircle size={14} color={colors.inkBody} />
-          <AppText style={styles.actionCount}>{post.comments_count || 0}</AppText>
-        </View>
-        <View style={styles.actionItem}>
-          <Repeat2 size={14} color={colors.inkBody} />
+        {/* Tối đa 2 hashtag nhẹ cho bài không quá dày chữ */}
+        {!hasImage && tags.length > 0 ? (
+          <View style={styles.tagRow}>
+            {tags.map((tag) => (
+              <AppText key={tag.id || tag.name} style={styles.tagText} numberOfLines={1}>
+                #{tag.display_name || tag.name}
+              </AppText>
+            ))}
+          </View>
+        ) : null}
+
+        {/* Thanh tương tác thu gọn */}
+        <View style={styles.footerRow}>
+          <View style={styles.statItem}>
+            <Heart size={12.5} color={colors.inkSubtle} />
+            <AppText style={styles.statText}>{post.likes_count || 0}</AppText>
+          </View>
+          <View style={styles.statItem}>
+            <MessageCircle size={12.5} color={colors.inkSubtle} />
+            <AppText style={styles.statText}>{post.comments_count || 0}</AppText>
+          </View>
         </View>
       </View>
     </Pressable>
@@ -103,8 +134,10 @@ function ThreadsMasonryCard({ post, onPressPost, onPressService }) {
 }
 
 /**
- * Danh sách Bài đăng nổi bật sắp xếp dạng Masonry Waterfall 2 cột (Shopee / TikTok Shop / CapCut)
- * kết hợp thẩm mỹ tối giản của mạng xã hội Threads.
+ * Mục Bài đăng nổi bật trên Trang chủ Khách du lịch:
+ * - Hiển thị tối đa 6 bài viết công khai mới nhất
+ * - Thiết kế thẻ 2 cột thu gọn giàu hình ảnh (ảnh + badge +N, avatar, vị trí, dịch vụ gắn thẻ, lượt thích/bình luận)
+ * - Hiển thị được nhiều bài trong 1 khung màn hình mà không bị rối mắt
  */
 export default function ThreadsMasonryFeed({
   posts = [],
@@ -112,16 +145,18 @@ export default function ThreadsMasonryFeed({
   onPressService,
   onPressSeeAll,
 }) {
-  const { leftColumn, rightColumn } = useMemo(() => {
+  const { leftColumn, rightColumn, visibleCount } = useMemo(() => {
+    const capped = Array.isArray(posts) ? posts.slice(0, MAX_FEATURED_POSTS) : [];
     const left = [];
     const right = [];
     let leftWeight = 0;
     let rightWeight = 0;
 
-    posts.forEach((post) => {
-      const hasMedia = Array.isArray(post.media) && post.media.length > 0;
-      const textWeight = Math.min(1.8, (post.content?.length || 60) / 100);
-      const cardWeight = (hasMedia ? 2.6 : 1.0) + textWeight;
+    capped.forEach((post) => {
+      const { uri } = resolvePostCover(post);
+      const hasMedia = Boolean(uri);
+      const hasService = Boolean(post.service?.name || post.service?.title);
+      const cardWeight = (hasMedia ? 2.1 : 1.05) + (hasService ? 0.35 : 0);
 
       if (leftWeight <= rightWeight) {
         left.push(post);
@@ -132,10 +167,10 @@ export default function ThreadsMasonryFeed({
       }
     });
 
-    return { leftColumn: left, rightColumn: right };
+    return { leftColumn: left, rightColumn: right, visibleCount: capped.length };
   }, [posts]);
 
-  if (posts.length === 0) {
+  if (visibleCount === 0) {
     return null;
   }
 
@@ -144,18 +179,23 @@ export default function ThreadsMasonryFeed({
       <View style={styles.sectionHeader}>
         <View style={{ flex: 1 }}>
           <AppText style={styles.sectionTitle}>Bài đăng nổi bật</AppText>
-          <AppText style={styles.sectionSubtitle}>Góc chia sẻ thực tế từ cộng đồng du lịch</AppText>
+          <AppText style={styles.sectionSubtitle}>
+            Khoảnh khắc mới nhất từ cộng đồng du lịch
+          </AppText>
         </View>
-        <Pressable onPress={onPressSeeAll} style={styles.seeAllBtn}>
-          <AppText style={styles.seeAllText}>Khám phá</AppText>
-          <ChevronRight size={16} color={colors.brandPrimary} />
+        <Pressable
+          onPress={onPressSeeAll}
+          style={({ pressed }) => [styles.seeAllBtn, pressed && { opacity: 0.7 }]}
+        >
+          <AppText style={styles.seeAllText}>Xem thêm</AppText>
+          <ChevronRight size={15} color={colors.brandPrimary} />
         </Pressable>
       </View>
 
-      <View style={styles.masonryGrid}>
-        <View style={styles.masonryCol}>
+      <View style={styles.grid}>
+        <View style={styles.col}>
           {leftColumn.map((post) => (
-            <ThreadsMasonryCard
+            <FeaturedPostCompactCard
               key={post.id}
               post={post}
               onPressPost={onPressPost}
@@ -163,9 +203,9 @@ export default function ThreadsMasonryFeed({
             />
           ))}
         </View>
-        <View style={styles.masonryCol}>
+        <View style={styles.col}>
           {rightColumn.map((post) => (
-            <ThreadsMasonryCard
+            <FeaturedPostCompactCard
               key={post.id}
               post={post}
               onPressPost={onPressPost}
@@ -187,17 +227,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-end",
     justifyContent: "space-between",
-    marginBottom: spacing.sm + 4,
+    marginBottom: spacing.sm + 2,
   },
   sectionTitle: {
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: "700",
     color: colors.inkPrimary,
     letterSpacing: -0.2,
   },
   sectionSubtitle: {
-    fontSize: 12.5,
-    color: colors.inkBody,
+    fontSize: 12,
+    color: colors.inkSubtle,
     marginTop: 2,
   },
   seeAllBtn: {
@@ -207,129 +247,160 @@ const styles = StyleSheet.create({
     paddingLeft: 8,
   },
   seeAllText: {
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: "700",
     color: colors.brandPrimary,
   },
-  masonryGrid: {
+  grid: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 10,
   },
-  masonryCol: {
+  col: {
     flex: 1,
     gap: 10,
   },
-  threadCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
+  card: {
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.xl,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    padding: 11,
-    gap: 8,
-  },
-  threadHeader: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  avatarColumn: {
-    alignItems: "center",
-    width: 28,
-  },
-  avatarImg: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-  },
-  avatarFallback: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "#0F172A",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarFallbackText: {
-    fontSize: 10.5,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  threadLine: {
-    width: 1.5,
-    flex: 1,
-    minHeight: 16,
-    backgroundColor: "#E2E8F0",
-    marginTop: 4,
-    borderRadius: 1,
-  },
-  threadContentCol: {
-    flex: 1,
-    gap: 3,
-  },
-  authorMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 4,
-  },
-  handleText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#0F172A",
-    flex: 1,
-  },
-  timeText: {
-    fontSize: 11,
-    color: colors.inkSubtle,
-  },
-  postBodyText: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: "#1E293B",
-  },
-  mediaBox: {
-    borderRadius: 12,
+    borderColor: colors.borderSubtle,
     overflow: "hidden",
-    backgroundColor: "#F1F5F9",
-    height: 156,
+  },
+  cardPressed: {
+    opacity: 0.92,
+  },
+  mediaWrapper: {
+    width: "100%",
+    height: 118,
+    backgroundColor: colors.surfaceMuted,
+    position: "relative",
   },
   mediaImage: {
     width: "100%",
     height: "100%",
   },
-  serviceAttachPill: {
+  multiBadge: {
+    position: "absolute",
+    top: 7,
+    right: 7,
+    backgroundColor: "rgba(15, 23, 42, 0.72)",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radius.full,
+  },
+  multiBadgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  locationOverlay: {
+    position: "absolute",
+    left: 7,
+    bottom: 7,
+    maxWidth: "86%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "rgba(15, 23, 42, 0.68)",
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+  },
+  locationOverlayText: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: "#FFFFFF",
+    flexShrink: 1,
+  },
+  cardBody: {
+    padding: 10,
+    gap: 6,
+  },
+  authorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  authorTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  authorNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  authorName: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.inkPrimary,
+    flexShrink: 1,
+  },
+  timeText: {
+    fontSize: 10.5,
+    color: colors.inkSubtle,
+  },
+  captionText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.inkBody,
+  },
+  locationInlineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  locationInlineText: {
+    fontSize: 11,
+    color: colors.inkSubtle,
+    flexShrink: 1,
+  },
+  serviceChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "#F0F9FF",
+    backgroundColor: colors.brandSubtle,
+    borderWidth: 1,
+    borderColor: colors.brandLight,
     borderRadius: radius.full,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     alignSelf: "flex-start",
     maxWidth: "100%",
   },
-  serviceAttachText: {
-    fontSize: 11,
+  serviceChipText: {
+    fontSize: 10.5,
     fontWeight: "600",
     color: colors.brandPrimary,
     flexShrink: 1,
   },
-  actionRow: {
+  tagRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 5,
+  },
+  tagText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: colors.brandPrimary,
+  },
+  footerRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    paddingTop: 4,
+    paddingTop: 5,
     borderTopWidth: 1,
-    borderTopColor: "#F8FAFC",
+    borderTopColor: colors.surfaceMuted,
   },
-  actionItem: {
+  statItem: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 3.5,
   },
-  actionCount: {
-    fontSize: 11.5,
-    color: colors.inkBody,
+  statText: {
+    fontSize: 11,
     fontWeight: "600",
+    color: colors.inkSubtle,
   },
 });

@@ -45,8 +45,8 @@ export function ExploreDataProvider({ children }) {
       {
         queryKey: mobileQueryKeys.exploreFeaturedPosts(),
         queryFn: async () => {
-          const res = await exploreService.fetchFeaturedPosts(12);
-          return Array.isArray(res?.data) ? res.data : [];
+          const res = await exploreService.fetchFeaturedPosts(6);
+          return Array.isArray(res?.data) ? res.data.slice(0, 6) : [];
         },
         staleTime: FEED_STALE_MS,
       },

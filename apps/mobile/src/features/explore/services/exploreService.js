@@ -63,7 +63,7 @@ const exploreService = {
     return apiClient.get(`/public/services/${id}`);
   },
 
-  async fetchFeaturedPosts(limit = 12) {
+  async fetchFeaturedPosts(limit = 6) {
     return apiClient.get(`/public/posts/featured?limit=${limit}`);
   },
 
