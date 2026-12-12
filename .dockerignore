@@ -14,6 +14,14 @@ apps/mobile/dist
 apps/mobile/.env
 apps/mobile/.expo
 infra/.env.prod
+infra/.env.tunnel
+apps/ai-service/.venv
+apps/ai-service/models
+apps/ai-service/notebooks
+apps/ai-service/.env
+**/__pycache__
+*.pyc
+demo-out
 *.log
 .DS_Store
 Thumbs.db

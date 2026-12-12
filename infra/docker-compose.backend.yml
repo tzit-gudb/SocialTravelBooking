@@ -1,0 +1,184 @@
+# ==============================================================================
+# Social Travel Booking — Local All-in-One Backend + Cloudflare Named Tunnel
+# ==============================================================================
+# Khởi động toàn bộ Backend (Redis, AI Service, Laravel API, Reverb, Queue, Scheduler)
+# cùng Cloudflare Named Tunnel cố định chỉ với 1 lệnh duy nhất:
+#
+#   docker compose -f infra/docker-compose.backend.yml up -d
+#
+# Dừng toàn bộ:
+#   docker compose -f infra/docker-compose.backend.yml down
+#
+# Lưu ý: Kết nối thẳng vào PostgreSQL trên Windows host (host.docker.internal:5432)
+# để giữ nguyên 100% dữ liệu đang dùng trên pgAdmin4.
+# ==============================================================================
+
+name: stb-backend
+
+x-laravel-common: &laravel-common
+  image: stb-api-local:latest
+  restart: unless-stopped
+  working_dir: /var/www/html
+  env_file:
+    - ../apps/api/.env
+  environment:
+    DB_HOST: host.docker.internal
+    DB_PORT: 5432
+    REDIS_CLIENT: predis
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    CACHE_STORE: redis
+    QUEUE_CONNECTION: redis
+    REVERB_HOST: reverb
+    REVERB_PORT: 8080
+    REVERB_SCHEME: http
+    APP_URL: https://api.socialtravelbooking.id.vn
+    FRONTEND_URL: https://portal.socialtravelbooking.id.vn
+    AI_SERVICE_ENABLED: "true"
+    AI_SERVICE_URL: http://ai-service:8001
+    AI_SERVICE_TIMEOUT: "15"
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ../apps/api:/var/www/html
+    - stb_api_vendor:/var/www/html/vendor
+    - ../apps/api/storage/app/public:/var/www/html/public/storage
+  depends_on:
+    redis:
+      condition: service_healthy
+  networks:
+    - stb_backend_net
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: stb_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - stb_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - stb_backend_net
+
+  ai-service:
+    image: stb-ai-service:latest
+    build:
+      context: ..
+      dockerfile: infra/docker/ai-service.Dockerfile
+    container_name: stb_ai_service
+    restart: unless-stopped
+    environment:
+      AI_MODELS_DIR: /app/models
+      ORT_INTRA_THREADS: 4
+      MOD_FLAG_THRESHOLD_SOCIAL: 0.34
+      MOD_FLAG_THRESHOLD_REVIEW: 0.42
+      MOD_HIDE_THRESHOLD_TOXIC: 0.75
+      MOD_HIDE_THRESHOLD_HATE: 0.55
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - ../apps/ai-service/models:/app/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    networks:
+      - stb_backend_net
+
+  api:
+    <<: *laravel-common
+    build:
+      context: ..
+      dockerfile: infra/docker/api-local.Dockerfile
+    container_name: stb_api
+    working_dir: /var/www/html/public
+    command: ["php", "-S", "0.0.0.0:8000", "/var/www/html/vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php"]
+    environment:
+      DB_HOST: host.docker.internal
+      DB_PORT: 5432
+      REDIS_CLIENT: predis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      REVERB_HOST: reverb
+      REVERB_PORT: 8080
+      REVERB_SCHEME: http
+      APP_URL: https://api.socialtravelbooking.id.vn
+      FRONTEND_URL: https://portal.socialtravelbooking.id.vn
+      AI_SERVICE_ENABLED: "true"
+      AI_SERVICE_URL: http://ai-service:8001
+      AI_SERVICE_TIMEOUT: "15"
+      PHP_CLI_SERVER_WORKERS: 4
+    depends_on:
+      redis:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    ports:
+      - "8000:8000"
+
+  reverb:
+    <<: *laravel-common
+    container_name: stb_reverb
+    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8080"]
+    environment:
+      DB_HOST: host.docker.internal
+      DB_PORT: 5432
+      REDIS_CLIENT: predis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      REVERB_SERVER_HOST: 0.0.0.0
+      REVERB_SERVER_PORT: 8080
+      REVERB_HOST: reverb
+      REVERB_PORT: 8080
+      REVERB_SCHEME: http
+    ports:
+      - "8080:8080"
+
+  queue:
+    <<: *laravel-common
+    container_name: stb_queue
+    depends_on:
+      redis:
+        condition: service_healthy
+      ai-service:
+        condition: service_healthy
+    command: ["php", "artisan", "queue:work", "redis", "--sleep=3", "--tries=3", "--timeout=90", "--max-time=3600"]
+
+  scheduler:
+    <<: *laravel-common
+    container_name: stb_scheduler
+    command: ["php", "artisan", "schedule:work"]
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: stb_cloudflared
+    restart: unless-stopped
+    env_file:
+      - ./.env.tunnel
+    command: ["tunnel", "--no-autoupdate", "run"]
+    depends_on:
+      - api
+      - reverb
+    networks:
+      - stb_backend_net
+
+volumes:
+  stb_redisdata:
+  stb_api_vendor:
+
+networks:
+  stb_backend_net:
+    driver: bridge

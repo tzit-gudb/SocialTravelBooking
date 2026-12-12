@@ -22,7 +22,7 @@ class StorePostRequest extends FormRequest
             'visibility' => ['nullable', 'string', 'in:public,followers,private'],
             'tags' => ['nullable', 'array', 'max:10'],
             'tags.*' => ['string', 'max:50'],
-            'media_urls' => ['nullable', 'array', 'max:6'],
+            'media_urls' => ['nullable', 'array'],
             'media_urls.*' => ['string', 'max:1000', 'regex:/^(https?:\/\/|\/storage\/)/i'],
         ];
     }
@@ -33,7 +33,6 @@ class StorePostRequest extends FormRequest
             'content.required_without' => 'Vui lòng nhập nội dung bài đăng hoặc đính kèm ít nhất 1 hình ảnh.',
             'content.max' => 'Nội dung bài đăng không được vượt quá 2000 ký tự.',
             'service_id.exists' => 'Dịch vụ được gắn không tồn tại.',
-            'media_urls.max' => 'Bạn chỉ có thể đính kèm tối đa 6 hình ảnh.',
             'media_urls.*.regex' => 'Đường dẫn hình ảnh đính kèm không hợp lệ.',
         ];
     }

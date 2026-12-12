@@ -2,9 +2,12 @@
 
 namespace App\Services;
 
+use App\Events\ContentReportCreated;
 use App\Events\PostInteractionUpdated;
 use App\Events\SocialNotificationCreated;
+use App\Jobs\ModerateSocialContentJob;
 use App\Models\Comment;
+use App\Models\ContentReport;
 use App\Models\Post;
 use App\Models\PostMedia;
 use App\Models\Service;
@@ -24,6 +27,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class SocialService
 {
+    public function __construct(
+        private readonly AiClientService $aiClient
+    ) {}
     /**
      * Lấy trạng thái & thông tin hồ sơ MXH của người dùng hiện tại.
      */
@@ -219,20 +225,23 @@ class SocialService
     }
 
     /**
-     * Đăng bài viết mới lên cộng đồng.
+     * Đăng bài viết mới lên cộng đồng (tích hợp kiểm duyệt tự động AI ViSoBERT 5A).
      */
     public function createPost(User $user, array $data): array
     {
         $profile = $this->requireInitializedProfile($user);
+        $cleanContent = trim((string) ($data['content'] ?? ''));
 
-        $post = DB::transaction(function () use ($user, $profile, $data) {
+        // Kiểm duyệt tự động nhanh bằng ONNX INT8 (~35-60ms) trước khi xuất bản công khai
+        $modDecision = $this->evaluateInlineModeration($cleanContent);
+        $isAutoHidden = $modDecision['action'] === 'AUTO_HIDE';
+
+        $post = DB::transaction(function () use ($user, $profile, $data, $cleanContent, $isAutoHidden) {
             $serviceType = null;
             if (! empty($data['service_id'])) {
                 $service = Service::query()->find($data['service_id']);
                 $serviceType = $service?->type;
             }
-
-            $cleanContent = trim((string) ($data['content'] ?? ''));
 
             $post = Post::query()->create([
                 'user_id' => $user->id,
@@ -245,9 +254,10 @@ class SocialService
                 'service_id' => $data['service_id'] ?? null,
                 'service_type' => $serviceType,
                 'visibility' => $data['visibility'] ?? 'public',
+                'is_hidden' => $isAutoHidden,
             ]);
 
-            // Lưu media URLs (nếu có)
+            // Lưu media URLs (không giới hạn số ảnh)
             $mediaUrls = array_values(array_filter($data['media_urls'] ?? [], fn ($url) => is_string($url) && trim($url) !== ''));
             foreach ($mediaUrls as $idx => $url) {
                 PostMedia::query()->create([
@@ -284,7 +294,9 @@ class SocialService
                 );
                 if (! in_array($tag->id, $tagIds, true)) {
                     $tagIds[] = $tag->id;
-                    $tag->increment('posts_count');
+                    if (! $isAutoHidden) {
+                        $tag->increment('posts_count');
+                    }
                 }
             }
 
@@ -292,10 +304,14 @@ class SocialService
                 $post->tags()->syncWithoutDetaching($tagIds);
             }
 
-            $profile->increment('posts_count');
+            if (! $isAutoHidden) {
+                $profile->increment('posts_count');
+            }
 
             return $post;
         });
+
+        $this->recordModerationOutcome('post', $post->id, $modDecision, $cleanContent);
 
         $post->load([
             'user:id,email,role,social_active',
@@ -306,7 +322,18 @@ class SocialService
             'service:id,name,type,base_price,price_unit',
         ]);
 
-        return $this->formatPost($post, $user, [], [], []);
+        $formatted = $this->formatPost($post, $user, [], [], []);
+        $formatted['is_hidden'] = (bool) $post->is_hidden;
+        $formatted['moderation'] = [
+            'status' => $isAutoHidden ? 'rejected' : 'approved',
+            'action' => $modDecision['action'],
+            'label' => $modDecision['label'],
+            'message' => $isAutoHidden
+                ? 'Bài viết của bạn có dấu hiệu vi phạm tiêu chuẩn cộng đồng nên không thể hiển thị công khai và đã được chuyển tới quản trị viên kiểm duyệt.'
+                : null,
+        ];
+
+        return $formatted;
     }
 
     /**
@@ -577,7 +604,7 @@ class SocialService
     }
 
     /**
-     * Thêm bình luận cho bài viết.
+     * Thêm bình luận cho bài viết (tích hợp kiểm duyệt tự động AI ViSoBERT 5A).
      */
     public function addComment(User $user, int $postId, array $data): array
     {
@@ -588,29 +615,52 @@ class SocialService
             throw new NotFoundHttpException('Không tìm thấy bài viết.');
         }
 
-        $comment = DB::transaction(function () use ($user, $post, $data) {
+        $cleanContent = trim((string) $data['content']);
+        $modDecision = $this->evaluateInlineModeration($cleanContent);
+        $isAutoHidden = $modDecision['action'] === 'AUTO_HIDE';
+
+        $comment = DB::transaction(function () use ($user, $post, $data, $cleanContent, $isAutoHidden) {
             $comment = Comment::query()->create([
                 'post_id' => $post->id,
                 'user_id' => $user->id,
                 'parent_id' => $data['parent_id'] ?? null,
-                'content' => trim((string) $data['content']),
+                'content' => $cleanContent,
+                'is_hidden' => $isAutoHidden,
             ]);
 
-            $post->increment('comments_count');
+            if (! $isAutoHidden) {
+                $post->increment('comments_count');
 
-            if ($post->user_id !== $user->id) {
-                $this->createNotification(
-                    recipientId: $post->user_id,
-                    actorId: $user->id,
-                    type: 'comment_post',
-                    postId: $post->id,
-                    commentId: $comment->id,
-                    data: ['preview' => Str::limit($comment->content, 80)]
-                );
+                if ($post->user_id !== $user->id) {
+                    $this->createNotification(
+                        recipientId: $post->user_id,
+                        actorId: $user->id,
+                        type: 'comment_post',
+                        postId: $post->id,
+                        commentId: $comment->id,
+                        data: ['preview' => Str::limit($comment->content, 80)]
+                    );
+                }
             }
 
             return $comment;
         });
+
+        $this->recordModerationOutcome('comment', $comment->id, $modDecision, $cleanContent);
+
+        $freshPost = $post->fresh();
+        if ($isAutoHidden) {
+            return [
+                'comment' => null,
+                'comments_count' => (int) $freshPost->comments_count,
+                'moderation' => [
+                    'status' => 'rejected',
+                    'action' => 'AUTO_HIDE',
+                    'label' => $modDecision['label'],
+                    'message' => 'Bình luận có dấu hiệu vi phạm tiêu chuẩn cộng đồng nên không được hiển thị công khai và đã gửi tới bộ phận kiểm duyệt.',
+                ],
+            ];
+        }
 
         $comment->load([
             'user:id,email,role',
@@ -619,7 +669,6 @@ class SocialService
         ]);
 
         $formattedComment = $this->formatComment($comment);
-        $freshPost = $post->fresh();
 
         try {
             PostInteractionUpdated::dispatch(
@@ -636,7 +685,84 @@ class SocialService
         return [
             'comment' => $formattedComment,
             'comments_count' => (int) $freshPost->comments_count,
+            'moderation' => [
+                'status' => 'approved',
+                'action' => $modDecision['action'],
+                'label' => $modDecision['label'],
+                'message' => null,
+            ],
         ];
+    }
+
+    /**
+     * Evaluate content via FastAPI ONNX INT8 Auto-Moderation (returns fallback flag if AI service unavailable).
+     *
+     * @return array{action: string, label: string, toxic_prob: float, fallback_queue: bool}
+     */
+    private function evaluateInlineModeration(string $text): array
+    {
+        if (trim($text) === '' || ! $this->aiClient->isEnabled()) {
+            return ['action' => 'APPROVE', 'label' => 'CLEAN', 'toxic_prob' => 0.0, 'fallback_queue' => false];
+        }
+
+        $res = $this->aiClient->predictModeration($text, 'social', 4);
+        if (! is_array($res)) {
+            return ['action' => 'APPROVE', 'label' => 'CLEAN', 'toxic_prob' => 0.0, 'fallback_queue' => true];
+        }
+
+        return [
+            'action' => strtoupper((string) ($res['action'] ?? 'APPROVE')),
+            'label' => strtoupper((string) ($res['label'] ?? 'CLEAN')),
+            'toxic_prob' => round((float) ($res['toxic_prob'] ?? 0.0), 3),
+            'fallback_queue' => false,
+        ];
+    }
+
+    /**
+     * Record AI ContentReport + broadcast to Admin, or queue fallback job if AI service timed out.
+     *
+     * @param  array{action: string, label: string, toxic_prob: float, fallback_queue: bool}  $decision
+     */
+    private function recordModerationOutcome(string $targetType, int $targetId, array $decision, string $text): void
+    {
+        if ($decision['fallback_queue'] && trim($text) !== '') {
+            ModerateSocialContentJob::dispatch($targetType, $targetId);
+
+            return;
+        }
+
+        $action = $decision['action'];
+        if ($action !== 'AUTO_HIDE' && $action !== 'FLAG_REVIEW_ADMIN') {
+            return;
+        }
+
+        $isAutoHide = $action === 'AUTO_HIDE';
+        $label = $decision['label'];
+        $toxicProb = $decision['toxic_prob'];
+
+        $report = ContentReport::create([
+            'reporter_id' => null,
+            'reportable_type' => $targetType,
+            'reportable_id' => $targetId,
+            'reason' => sprintf(
+                'AI tự động phát hiện %s có dấu hiệu %s (xác suất độc hại: %.1f%%).',
+                $targetType === 'comment' ? 'bình luận' : 'bài viết',
+                $label === 'HATE' ? 'ngôn từ thù ghét (HATE)' : 'xúc phạm (OFFENSIVE)',
+                $toxicProb * 100
+            ),
+            'status' => $isAutoHide ? 'resolved_hidden' : 'pending',
+            'source' => 'ai_moderation',
+            'ai_label' => $label,
+            'ai_toxic_prob' => $toxicProb,
+            'resolved_at' => $isAutoHide ? now() : null,
+            'resolution_note' => $isAutoHide ? 'Hệ thống AI tự động chặn hiển thị do vi phạm tiêu chuẩn cộng đồng.' : null,
+        ]);
+
+        try {
+            ContentReportCreated::dispatch($report);
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát ContentReportCreated: '.$e->getMessage());
+        }
     }
 
     /**

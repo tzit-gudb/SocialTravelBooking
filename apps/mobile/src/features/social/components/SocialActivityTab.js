@@ -8,6 +8,7 @@ import { spacing } from "../../../theme/tokens";
 import { formatRelativeTime } from "../../explore/models/exploreModel";
 import socialService from "../services/socialService";
 import SocialAvatar from "./SocialAvatar";
+import { SocialListSkeleton } from "./SocialSkeletons";
 
 function getBadgeMeta(type) {
   if (type === "like_post") {
@@ -145,8 +146,12 @@ export default function SocialActivityTab({ onUnreadCountChange }) {
 
   if (activityQuery.isPending) {
     return (
-      <View style={styles.loaderBox}>
-        <ActivityIndicator color="#0F172A" />
+      <View style={styles.container}>
+        <View style={styles.sectionHeader}>
+          <AppText style={styles.title}>Hoạt động</AppText>
+          <AppText style={styles.subtitle}>Lượt thích, bình luận & người theo dõi mới</AppText>
+        </View>
+        <SocialListSkeleton count={6} />
       </View>
     );
   }

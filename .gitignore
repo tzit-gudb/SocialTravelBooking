@@ -16,3 +16,13 @@ Thumbs.db
 *firebase-adminsdk*.json
 service-account*.json
 apps/api/storage/app/firebase/
+
+# AI Service ONNX binaries & Python virtualenvs (keep weights on Google Drive)
+apps/ai-service/.venv/
+apps/ai-service/models/*.onnx
+apps/ai-service/models/*.zip
+apps/ai-service/**/__pycache__/
+*.pyc
+
+# Local demo video renders
+demo-out/

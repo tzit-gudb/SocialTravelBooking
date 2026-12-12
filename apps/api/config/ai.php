@@ -4,7 +4,7 @@ return [
     'enabled' => filter_var(env('AI_SERVICE_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
     'base_url' => rtrim((string) env('AI_SERVICE_URL', 'http://127.0.0.1:8001'), '/'),
     'timeout' => (int) env('AI_SERVICE_TIMEOUT', 15),
-    'summary_gemini_enabled' => filter_var(env('AI_ASPECT_SUMMARY_GEMINI_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+    'summary_gemini_enabled' => filter_var(env('AI_ASPECT_SUMMARY_GEMINI_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
 
     // Unified 6 aspects trained in the 4A Hybrid Production ABSA model
     'unified_aspects' => [

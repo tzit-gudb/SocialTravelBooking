@@ -72,9 +72,14 @@ class SocialInteractionController extends Controller
         $user = $request->user() ?? $request->attributes->get('userModel');
         $result = $this->socialService->addComment($user, $id, $request->validated());
 
+        $isRejected = ($result['moderation']['status'] ?? 'approved') === 'rejected';
+        $message = $isRejected
+            ? ($result['moderation']['message'] ?? 'Bình luận không phù hợp tiêu chuẩn cộng đồng và đã bị ẩn.')
+            : 'Đã gửi bình luận.';
+
         return response()->json([
             'success' => true,
-            'message' => 'Đã gửi bình luận.',
+            'message' => $message,
             'data' => $result,
         ], 201);
     }

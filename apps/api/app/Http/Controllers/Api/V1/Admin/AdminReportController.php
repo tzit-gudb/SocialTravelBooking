@@ -7,11 +7,16 @@ use App\Http\Requests\Admin\ResolveReportRequest;
 use App\Models\Comment;
 use App\Models\ContentReport;
 use App\Models\Post;
+use App\Models\Review;
+use App\Services\ReviewService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class AdminReportController extends Controller
 {
+    public function __construct(
+        private readonly ReviewService $reviewService
+    ) {}
     /**
      * GET /api/v1/admin/reports
      * Danh sách báo cáo vi phạm cộng đồng (bài viết / bình luận).
@@ -38,7 +43,7 @@ class AdminReportController extends Controller
             $query->where('status', $status);
         }
 
-        if (in_array($type, ['post', 'comment'], true)) {
+        if (in_array($type, ['post', 'comment', 'review'], true)) {
             $query->where('reportable_type', $type);
         }
 
@@ -121,10 +126,27 @@ class AdminReportController extends Controller
                 Post::withTrashed()->where('id', $report->reportable_id)->update(['is_hidden' => true]);
             } elseif ($report->reportable_type === 'comment') {
                 Comment::withTrashed()->where('id', $report->reportable_id)->update(['is_hidden' => true]);
+            } elseif ($report->reportable_type === 'review') {
+                $review = Review::with('service')->find($report->reportable_id);
+                if ($review) {
+                    $review->update(['is_hidden' => true]);
+                    if ($review->service) {
+                        $this->reviewService->recalculateServiceSummaries($review->service);
+                    }
+                }
             }
             $newStatus = 'resolved_hidden';
             $message = 'Đã ẩn nội dung vi phạm và hoàn tất xử lý báo cáo.';
         } else {
+            if ($report->reportable_type === 'review') {
+                $review = Review::with('service')->find($report->reportable_id);
+                if ($review && $review->is_hidden) {
+                    $review->update(['is_hidden' => false]);
+                    if ($review->service) {
+                        $this->reviewService->recalculateServiceSummaries($review->service);
+                    }
+                }
+            }
             $newStatus = 'dismissed';
             $message = 'Đã bỏ qua báo cáo vi phạm.';
         }
@@ -157,19 +179,28 @@ class AdminReportController extends Controller
     {
         $target = $this->resolveTargetContent($report, $detailed);
 
+        $isAiSource = ($report->source ?? 'user') === 'ai_moderation';
+
         return [
             'id' => $report->id,
             'reportable_type' => $report->reportable_type,
             'reportable_id' => $report->reportable_id,
             'reason' => $report->reason,
             'status' => $report->status,
+            'source' => $report->source ?? 'user',
+            'ai_label' => $report->ai_label,
+            'ai_toxic_prob' => $report->ai_toxic_prob !== null ? round((float) $report->ai_toxic_prob, 3) : null,
             'resolution_note' => $report->resolution_note,
             'resolved_at' => $report->resolved_at,
             'created_at' => $report->created_at,
             'reporter' => [
                 'id' => $report->reporter?->id,
-                'name' => $report->reporter?->display_name ?? 'Người dùng',
-                'email' => $report->reporter?->email,
+                'name' => $isAiSource && ! $report->reporter
+                    ? 'AI Tự động kiểm duyệt'
+                    : ($report->reporter?->display_name ?? 'Người dùng'),
+                'email' => $isAiSource && ! $report->reporter
+                    ? 'ai-moderation@system'
+                    : $report->reporter?->email,
             ],
             'resolved_by' => $report->resolvedBy ? [
                 'id' => $report->resolvedBy->id,
@@ -236,6 +267,31 @@ class AdminReportController extends Controller
                     'id' => $comment->user?->id,
                     'name' => $comment->user?->display_name ?? 'Tác giả',
                     'email' => $comment->user?->email,
+                ],
+            ];
+        }
+
+        if ($report->reportable_type === 'review') {
+            $review = Review::query()
+                ->with(['user:id,email,role', 'user.touristProfile:id,user_id,name', 'user.socialProfile:id,user_id,display_name', 'service:id,name,type'])
+                ->find($report->reportable_id);
+
+            if (! $review) {
+                return null;
+            }
+
+            return [
+                'id' => $review->id,
+                'content' => $this->reviewService->buildAnalysisText($review, $review->service?->type),
+                'is_hidden' => (bool) $review->is_hidden,
+                'service' => $review->service ? [
+                    'id' => $review->service->id,
+                    'name' => $review->service->name,
+                ] : null,
+                'author' => [
+                    'id' => $review->user?->id,
+                    'name' => $review->user?->display_name ?? 'Du khách',
+                    'email' => $review->user?->email,
                 ],
             ];
         }

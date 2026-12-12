@@ -70,17 +70,28 @@ start "STB - Web Portal (Port 5173)" cmd /k "title STB - Web Portal && cd /d "%~
 rem ------------------------------------------------------------
 rem 8. Start Mobile App (Expo)
 rem ------------------------------------------------------------
-echo [7/7] Starting Mobile App (Expo)...
+echo [7/8] Starting Mobile App (Expo)...
 start "STB - Mobile App (Expo)" cmd /k "title STB - Mobile App && cd /d "%~dp0" && pnpm dev:mobile"
 
 rem ------------------------------------------------------------
-rem 9. Summary & Instructions
+rem 9. Start AI Microservice (FastAPI ONNX - Port 8001)
+rem ------------------------------------------------------------
+echo [8/8] Starting AI Microservice (http://127.0.0.1:8001)...
+if exist "apps\ai-service\.venv\Scripts\python.exe" (
+    start "STB - AI Service (Port 8001)" cmd /k "title STB - AI Service && cd /d "%~dp0apps\ai-service" && .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001"
+) else (
+    echo   [WARN] Chưa cài .venv cho apps\ai-service. Chạy apps\ai-service\start-ai.bat để thiết lập.
+)
+
+rem ------------------------------------------------------------
+rem 10. Summary & Instructions
 rem ------------------------------------------------------------
 echo.
 echo ============================================================
 echo   ALL SERVICES HAVE BEEN LAUNCHED IN SEPARATE WINDOWS!
 echo ============================================================
 echo   - Backend API:       http://localhost:8000/api/v1
+echo   - AI Microservice:   http://127.0.0.1:8001/health
 echo   - Reverb WebSocket:  ws://localhost:8080
 echo   - Queue Worker:      php artisan queue:work
 echo   - Scheduler:         php artisan schedule:work

@@ -50,10 +50,13 @@ class SocialPostController extends Controller
         /** @var User $user */
         $user = $request->user() ?? $request->attributes->get('userModel');
         $post = $this->socialService->createPost($user, $request->validated());
+        $isRejected = ($post['moderation']['status'] ?? 'approved') === 'rejected';
 
         return response()->json([
             'success' => true,
-            'message' => 'Đã đăng bài viết lên cộng đồng.',
+            'message' => $isRejected
+                ? ($post['moderation']['message'] ?? 'Bài viết vi phạm tiêu chuẩn cộng đồng và không được hiển thị công khai.')
+                : 'Đã đăng bài viết lên cộng đồng.',
             'data' => $post,
         ], 201);
     }

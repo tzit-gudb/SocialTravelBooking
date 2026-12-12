@@ -36,19 +36,13 @@ class ServiceReviewSummaryService
         $negPct = (int) round(($negativeCount / $mentionCount) * 100);
 
         if ($avgScore >= 4.2) {
-            $lead = "Đa số khách đánh giá rất tích cực về {$aspectLabel} ({$positiveCount}/{$mentionCount} lượt khen, {$posPct}%).";
+            $lead = "Đa số khách đánh giá rất tích cực về {$aspectLabel} ({$posPct}% tích cực).";
         } elseif ($avgScore >= 3.4) {
-            $lead = "{$aspectLabel} nhận được phản hồi khá tích cực ({$positiveCount} khen, {$neutralCount} trung lập, {$negativeCount} góp ý).";
+            $lead = "{$aspectLabel} nhận được phản hồi khá tích cực ({$posPct}% tích cực).";
         } elseif ($avgScore >= 2.5) {
-            $lead = "Ý kiến về {$aspectLabel} còn đan xen giữa hài lòng và góp ý cần cải thiện ({$mentionCount} lượt đề cập).";
+            $lead = "Đánh giá về {$aspectLabel} ở mức trung bình ({$mentionCount} lượt nhận xét).";
         } else {
-            $lead = "Nhiều khách hàng chưa hài lòng về {$aspectLabel} ({$negativeCount}/{$mentionCount} lượt góp ý, {$negPct}%).";
-        }
-
-        $cleanKeywords = array_values(array_filter(array_map('trim', $topKeywords)));
-        if (! empty($cleanKeywords)) {
-            $kwStr = implode(', ', array_slice($cleanKeywords, 0, 4));
-            $lead .= " Điểm được nhắc nhiều: {$kwStr}.";
+            $lead = "Nhiều khách hàng góp ý cần cải thiện về {$aspectLabel} ({$negPct}% chưa hài lòng).";
         }
 
         return $lead;

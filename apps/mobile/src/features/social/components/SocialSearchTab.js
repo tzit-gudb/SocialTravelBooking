@@ -14,6 +14,7 @@ import { radius, spacing } from "../../../theme/tokens";
 import socialService from "../services/socialService";
 import SocialAvatar from "./SocialAvatar";
 import SocialPostCard from "./SocialPostCard";
+import { SocialListSkeleton } from "./SocialSkeletons";
 
 /**
  * Tab Tìm kiếm (Footer #2): Tìm kiếm du khách, địa điểm & bài viết cộng đồng.
@@ -125,9 +126,7 @@ export default function SocialSearchTab({
       </View>
 
       {isLoading ? (
-        <View style={styles.loaderBox}>
-          <ActivityIndicator color="#0F172A" />
-        </View>
+        <SocialListSkeleton count={5} />
       ) : (
         <ScrollView
           showsVerticalScrollIndicator={false}

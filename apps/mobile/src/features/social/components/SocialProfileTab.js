@@ -13,6 +13,7 @@ import { spacing } from "../../../theme/tokens";
 import socialService from "../services/socialService";
 import SocialAvatar from "./SocialAvatar";
 import SocialPostCard from "./SocialPostCard";
+import { SocialFeedSkeleton } from "./SocialSkeletons";
 
 /**
  * Tab Cá nhân (Footer #5): Hồ sơ mạng xã hội của người dùng, bài viết đã đăng & đã lưu.
@@ -183,9 +184,7 @@ export default function SocialProfileTab({
         )}
         ListEmptyComponent={
           isLoading ? (
-            <View style={styles.loaderBox}>
-              <ActivityIndicator color="#0F172A" />
-            </View>
+            <SocialFeedSkeleton count={2} />
           ) : (
             <View style={styles.emptyBox}>
               <AppText style={styles.emptyTitle}>

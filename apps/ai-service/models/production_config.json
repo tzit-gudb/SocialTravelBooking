@@ -1,0 +1,142 @@
+{
+  "version": "1.0.0",
+  "selected_architecture": "PA1_Decoupled_4A_ABSA_Ensemble_Plus_5A_ViSoBERT_Moderation",
+  "selected_absa_checkpoint_source": "stage6_production",
+  "unified_aspects": [
+    "FACILITIES_QUALITY",
+    "SERVICE",
+    "LOCATION",
+    "PRICES",
+    "FOOD_EXPERIENCE",
+    "GENERAL"
+  ],
+  "absa_id2label": {
+    "0": "none",
+    "1": "positive",
+    "2": "neutral",
+    "3": "negative"
+  },
+  "mod_id2label": {
+    "0": "CLEAN",
+    "1": "OFFENSIVE",
+    "2": "HATE"
+  },
+  "service_type_aspects": {
+    "hotel": ["FACILITIES_QUALITY", "SERVICE", "LOCATION", "PRICES", "FOOD_EXPERIENCE", "GENERAL"],
+    "homestay": [
+      "FACILITIES_QUALITY",
+      "SERVICE",
+      "LOCATION",
+      "PRICES",
+      "FOOD_EXPERIENCE",
+      "GENERAL"
+    ],
+    "tour": ["FACILITIES_QUALITY", "SERVICE", "LOCATION", "PRICES", "FOOD_EXPERIENCE", "GENERAL"],
+    "vehicle": ["FACILITIES_QUALITY", "SERVICE", "LOCATION", "PRICES", "GENERAL"]
+  },
+  "absa_ensemble_w_bami_per_aspect": {
+    "FACILITIES_QUALITY": 0.9,
+    "SERVICE": 0.7,
+    "LOCATION": 0.55,
+    "PRICES": 0.95,
+    "FOOD_EXPERIENCE": 0.65,
+    "GENERAL": 0.75
+  },
+  "moderation_thresholds": {
+    "t_flag_toxic_prob": 0.34,
+    "t_hide_toxic_prob": 0.75,
+    "t_hide_hate_prob": 0.55
+  },
+  "max_length": {
+    "absa": 256,
+    "moderation": 128
+  },
+  "onnx_files": {
+    "absa_bamibert": "absa_bamibert_4a_int8.onnx",
+    "absa_visobert": "absa_visobert_4a_int8.onnx",
+    "moderation_visobert": "moderation_visobert_5a_int8.onnx"
+  },
+  "tokenizers": {
+    "bamibert": "tokenizers/bamibert",
+    "visobert": "tokenizers/visobert"
+  },
+  "preprocessing": {
+    "tone_norm_map": {
+      "òa": "oà",
+      "óa": "oá",
+      "ỏa": "oả",
+      "õa": "oã",
+      "ọa": "oạ",
+      "òe": "oè",
+      "óe": "oé",
+      "ỏe": "oẻ",
+      "õe": "oẽ",
+      "ọe": "oẹ",
+      "ùy": "uỳ",
+      "úy": "uý",
+      "ủy": "uỷ",
+      "ũy": "uỹ",
+      "ụy": "uỵ",
+      "Òa": "Oà",
+      "Óa": "Oá",
+      "Ỏa": "Oả",
+      "Õa": "Oã",
+      "Ọa": "Oạ",
+      "Òe": "Oè",
+      "Óe": "Oé",
+      "Ỏe": "Oẻ",
+      "Õe": "Oẽ",
+      "Ọe": "Oẹ",
+      "Ùy": "Uỳ",
+      "Úy": "Uý",
+      "Ủy": "Uỷ",
+      "Ũy": "Uỹ",
+      "Ụy": "Uỵ"
+    },
+    "travel_teencode_map": {
+      "ks": "khách sạn",
+      "k/s": "khách sạn",
+      "ksan": "khách sạn",
+      "nh": "nhà hàng",
+      "nv": "nhân viên",
+      "nvien": "nhân viên",
+      "ko": "không",
+      "k": "không",
+      "kh": "không",
+      "khg": "không",
+      "khong": "không",
+      "k0": "không",
+      "đc": "được",
+      "dc": "được",
+      "vs": "với",
+      "bt": "bình thường",
+      "bth": "bình thường",
+      "bthg": "bình thường",
+      "mn": "mọi người",
+      "ntn": "như thế nào",
+      "r": "rồi",
+      "oke": "ok",
+      "okie": "ok",
+      "okela": "ok",
+      "okê": "ok",
+      "dv": "dịch vụ",
+      "dvu": "dịch vụ",
+      "tg": "thời gian",
+      "tgian": "thời gian",
+      "wc": "nhà vệ sinh",
+      "nvs": "nhà vệ sinh",
+      "ac": "anh chị",
+      "mik": "mình",
+      "mk": "mình",
+      "nhìu": "nhiều",
+      "nhiu": "nhiều",
+      "tks": "cảm ơn",
+      "thanks": "cảm ơn",
+      "cx": "cũng",
+      "wa": "quá",
+      "đag": "đang",
+      "nhg": "nhưng",
+      "nhug": "nhưng"
+    }
+  }
+}

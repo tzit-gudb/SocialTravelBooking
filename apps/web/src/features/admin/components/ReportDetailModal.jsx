@@ -1,7 +1,13 @@
 import React, { useState } from "react";
-import { Loader2, X } from "lucide-react";
+import { Bot, Loader2, X } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
+
+const TYPE_LABELS = {
+  post: "Bài viết",
+  comment: "Bình luận",
+  review: "Đánh giá dịch vụ",
+};
 
 const STATUS_BADGE = {
   pending: { label: "Chờ xử lý", className: "bg-amber-50 text-amber-700 border border-amber-200" },
@@ -77,9 +83,19 @@ export default function ReportDetailModal({
             {/* Cột trái: Thông tin báo cáo */}
             <div className="md:col-span-5 p-6 space-y-4 bg-surface-elevated">
               <div>
-                <span className="text-xs text-ink-subtle font-semibold block mb-1">
-                  Lý do báo cáo
-                </span>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-xs text-ink-subtle font-semibold">Lý do báo cáo</span>
+                  {report.source === "ai_moderation" && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      <Bot className="w-3.5 h-3.5" />
+                      AI Tự động kiểm duyệt
+                      {report.ai_label ? ` · ${report.ai_label}` : ""}
+                      {typeof report.ai_toxic_prob === "number"
+                        ? ` (${Math.round(report.ai_toxic_prob * 100)}%)`
+                        : ""}
+                    </span>
+                  )}
+                </div>
                 <div className="p-3.5 rounded-xl bg-amber-50/60 border border-amber-200 text-sm text-ink-primary leading-relaxed">
                   {report.reason}
                 </div>
@@ -89,7 +105,8 @@ export default function ReportDetailModal({
                 <div>
                   <span className="text-ink-subtle block">Người báo cáo</span>
                   <span className="font-semibold text-ink-primary text-sm">
-                    {report.reporter?.name} ({report.reporter?.email})
+                    {report.reporter?.name || "--"}
+                    {report.reporter?.email ? ` (${report.reporter.email})` : ""}
                   </span>
                 </div>
                 {report.resolved_by && (
@@ -121,7 +138,7 @@ export default function ReportDetailModal({
             <div className="md:col-span-7 p-6 space-y-4 bg-slate-50/40">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-ink-subtle">
-                  Nội dung {report.reportable_type === "post" ? "Bài viết" : "Bình luận"}
+                  Nội dung {TYPE_LABELS[report.reportable_type] || "Cộng đồng"}
                 </span>
                 {report.target?.is_hidden && (
                   <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold">

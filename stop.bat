@@ -29,6 +29,7 @@ taskkill /F /FI "WINDOWTITLE eq STB - Queue Worker*" >nul 2>&1
 taskkill /F /FI "WINDOWTITLE eq STB - Scheduler*" >nul 2>&1
 taskkill /F /FI "WINDOWTITLE eq STB - Web Portal*" >nul 2>&1
 taskkill /F /FI "WINDOWTITLE eq STB - Mobile App*" >nul 2>&1
+taskkill /F /FI "WINDOWTITLE eq STB - AI Service*" >nul 2>&1
 
 rem 3. Finish
 echo [3/3] Done.

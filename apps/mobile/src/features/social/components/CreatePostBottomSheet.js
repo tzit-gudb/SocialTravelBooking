@@ -31,8 +31,6 @@ import socialService from "../services/socialService";
 import SnappyBottomSheet from "./SnappyBottomSheet";
 import SocialAvatar from "./SocialAvatar";
 
-const MAX_PHOTOS = 6;
-
 const VISIBILITY_OPTIONS = [
   { key: "public", label: "Mọi người có thể xem", Icon: Globe },
   { key: "followers", label: "Chỉ người theo dõi", Icon: Users },
@@ -40,16 +38,15 @@ const VISIBILITY_OPTIONS = [
 ];
 
 /**
- * BottomSheet soạn bài đăng trải nghiệm du lịch (Task #34):
- * - Nội dung + tự động nhận diện #hashtag
- * - Upload tối đa 6 ảnh từ thư viện máy hoặc chụp ảnh Camera (multipart /media/upload?type=post)
- * - Tag địa điểm thông minh (gợi ý từ danh mục Điểm đến + nhập check-in tùy chỉnh)
- * - Gắn dịch vụ du lịch đã trải nghiệm (Tour/Khách sạn/Homestay/Xe)
- * - Tùy chọn quyền riêng tư bài viết
+ * BottomSheet soạn bài đăng trải nghiệm du lịch:
+ * - Không giới hạn số lượng ảnh đính kèm (selectionLimit: 0)
+ * - Giữ nguyên kích thước width/height tự nhiên để hiển thị mượt trên bảng tin ngay khi "Đang đăng..."
+ * - Khi nhấn "Đăng", đóng BottomSheet tức thì và bàn giao bản nháp cho màn hình chính
+ *   hiển thị trạng thái "Đang đăng..." trong lúc tải ảnh và AI kiểm duyệt ngầm.
  */
 export default function CreatePostBottomSheet({ visible, profile, onClose, onSubmit }) {
   const [content, setContent] = useState("");
-  const [selectedPhotos, setSelectedPhotos] = useState([]); // [{ uri, fileName, mimeType }]
+  const [selectedPhotos, setSelectedPhotos] = useState([]); // [{ uri, fileName, mimeType, width, height }]
   const [locationName, setLocationName] = useState("");
   const [locationQuery, setLocationQuery] = useState("");
   const [locations, setLocations] = useState([]);
@@ -59,11 +56,7 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
   const [isSearchingServices, setIsSearchingServices] = useState(false);
   const [tagsText, setTagsText] = useState("");
   const [visibility, setVisibility] = useState("public");
-
-  // Panel mở rộng trong trình soạn thảo ("location" | "service" | "tags" | null)
-  const [activePanel, setActivePanel] = useState(null);
-
-  const [submitPhase, setSubmitPhase] = useState(""); // "" | "uploading" | "posting"
+  const [activePanel, setActivePanel] = useState(null); // "location" | "service" | "tags" | null
   const [errorText, setErrorText] = useState("");
 
   // Tải danh sách điểm đến gợi ý khi mở panel địa điểm
@@ -125,23 +118,15 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
     setTagsText("");
     setVisibility("public");
     setActivePanel(null);
-    setSubmitPhase("");
     setErrorText("");
   };
 
   const handleClose = () => {
-    if (submitPhase) return;
     resetForm();
     onClose?.();
   };
 
   const handlePickFromLibrary = async () => {
-    const remaining = MAX_PHOTOS - selectedPhotos.length;
-    if (remaining <= 0) {
-      setErrorText(`Bạn chỉ có thể đính kèm tối đa ${MAX_PHOTOS} hình ảnh.`);
-      return;
-    }
-
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
@@ -155,19 +140,20 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
         allowsMultipleSelection: true,
-        selectionLimit: remaining,
+        selectionLimit: 0, // Không giới hạn số ảnh
         quality: 0.85,
       });
 
       if (result.canceled || !result.assets?.length) return;
 
-      const added = result.assets.slice(0, remaining).map((asset) => ({
+      const added = result.assets.map((asset) => ({
         uri: asset.uri,
         fileName: asset.fileName,
         mimeType: asset.mimeType,
         width: asset.width,
+        height: asset.height,
       }));
-      setSelectedPhotos((prev) => [...prev, ...added].slice(0, MAX_PHOTOS));
+      setSelectedPhotos((prev) => [...prev, ...added]);
       setErrorText("");
     } catch {
       setErrorText("Không thể mở thư viện ảnh lúc này.");
@@ -175,11 +161,6 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
   };
 
   const handleTakePhoto = async () => {
-    if (selectedPhotos.length >= MAX_PHOTOS) {
-      setErrorText(`Bạn chỉ có thể đính kèm tối đa ${MAX_PHOTOS} hình ảnh.`);
-      return;
-    }
-
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
@@ -198,17 +179,16 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
       if (result.canceled || !result.assets?.length) return;
 
       const asset = result.assets[0];
-      setSelectedPhotos((prev) =>
-        [
-          ...prev,
-          {
-            uri: asset.uri,
-            fileName: asset.fileName,
-            mimeType: asset.mimeType,
-            width: asset.width,
-          },
-        ].slice(0, MAX_PHOTOS),
-      );
+      setSelectedPhotos((prev) => [
+        ...prev,
+        {
+          uri: asset.uri,
+          fileName: asset.fileName,
+          mimeType: asset.mimeType,
+          width: asset.width,
+          height: asset.height,
+        },
+      ]);
       setErrorText("");
     } catch {
       setErrorText("Không thể mở máy ảnh trên thiết bị này.");
@@ -233,7 +213,7 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
     setActivePanel(null);
   };
 
-  const handlePublish = async () => {
+  const handlePublish = () => {
     const trimmed = content.trim();
     if (!trimmed && selectedPhotos.length === 0) {
       setErrorText("Hãy nhập nội dung chia sẻ hoặc chọn ít nhất 1 hình ảnh nhé!");
@@ -245,46 +225,23 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
       .map((t) => t.replace(/^#+/, "").trim())
       .filter(Boolean);
 
-    setErrorText("");
-    try {
-      let uploadedUrls = [];
-      if (selectedPhotos.length > 0) {
-        setSubmitPhase("uploading");
-        uploadedUrls = await socialService.uploadPostImages(selectedPhotos);
-        if (uploadedUrls.length === 0) {
-          setErrorText("Không thể tải hình ảnh lên máy chủ. Vui lòng thử lại.");
-          setSubmitPhase("");
-          return;
-        }
-      }
+    const draft = {
+      content: trimmed,
+      location_name: locationName.trim() || undefined,
+      service: selectedService || null,
+      service_id: selectedService?.id || undefined,
+      visibility,
+      tags: parsedTags,
+      photos: [...selectedPhotos],
+    };
 
-      setSubmitPhase("posting");
-      const res = await onSubmit({
-        content: trimmed,
-        location_name: locationName.trim() || undefined,
-        service_id: selectedService?.id || undefined,
-        visibility,
-        tags: parsedTags,
-        media_urls: uploadedUrls,
-      });
-
-      if (res?.error) {
-        setErrorText(res.error);
-      } else {
-        resetForm();
-        onClose?.();
-      }
-    } catch (err) {
-      setErrorText(
-        err?.message || "Tải ảnh hoặc đăng bài thất bại. Kiểm tra ảnh nhỏ hơn 5MB rồi thử lại.",
-      );
-    } finally {
-      setSubmitPhase("");
-    }
+    // Đóng sheet ngay lập tức để màn hình bảng tin hiện bài ở trạng thái "Đang đăng..."
+    resetForm();
+    onClose?.();
+    onSubmit?.(draft);
   };
 
-  const isBusy = Boolean(submitPhase);
-  const canPublish = (content.trim().length > 0 || selectedPhotos.length > 0) && !isBusy;
+  const canPublish = content.trim().length > 0 || selectedPhotos.length > 0;
   const activeVisibility =
     VISIBILITY_OPTIONS.find((item) => item.key === visibility) || VISIBILITY_OPTIONS[0];
   const VisibilityIcon = activeVisibility.Icon;
@@ -293,33 +250,26 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
     <SnappyBottomSheet visible={visible} onClose={handleClose} heightPercent={0.93}>
       {/* Thanh hành động trên cùng */}
       <View style={styles.topBar}>
-        <Pressable onPress={handleClose} hitSlop={10} style={styles.cancelBtn} disabled={isBusy}>
+        <Pressable
+          onPress={handleClose}
+          hitSlop={10}
+          style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+        >
           <AppText style={styles.cancelText}>Hủy</AppText>
         </Pressable>
         <AppText style={styles.sheetTitle}>Bài đăng mới</AppText>
         <Pressable
           onPress={handlePublish}
           disabled={!canPublish}
-          style={[styles.postBtn, !canPublish && styles.postBtnDisabled]}
+          style={({ pressed }) => [
+            styles.postBtn,
+            !canPublish && styles.postBtnDisabled,
+            pressed && canPublish && styles.pressed,
+          ]}
         >
-          {isBusy ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <AppText style={styles.postBtnText}>Đăng</AppText>
-          )}
+          <AppText style={styles.postBtnText}>Đăng</AppText>
         </Pressable>
       </View>
-
-      {isBusy ? (
-        <View style={styles.progressBanner}>
-          <ActivityIndicator size="small" color="#0284C7" />
-          <AppText style={styles.progressText}>
-            {submitPhase === "uploading"
-              ? `Đang tải ${selectedPhotos.length} ảnh lên máy chủ...`
-              : "Đang xuất bản bài viết..."}
-          </AppText>
-        </View>
-      ) : null}
 
       <ScrollView
         style={styles.bodyScroll}
@@ -387,42 +337,57 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
               </View>
             ) : null}
 
-            {/* Xem trước danh sách ảnh đã chọn từ máy */}
+            {/* Xem trước danh sách ảnh đã chọn (không giới hạn số lượng, tỉ lệ tự nhiên đồng nhất chiều cao) */}
             {selectedPhotos.length > 0 ? (
               <View style={styles.photoStripWrap}>
                 <View style={styles.photoStripHeader}>
                   <AppText style={styles.photoCountLabel}>
-                    Ảnh đính kèm ({selectedPhotos.length}/{MAX_PHOTOS})
+                    Ảnh đính kèm ({selectedPhotos.length})
                   </AppText>
+                  <Pressable onPress={() => setSelectedPhotos([])} hitSlop={8}>
+                    <AppText style={styles.clearPhotosText}>Xóa tất cả</AppText>
+                  </Pressable>
                 </View>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.mediaPreviewList}
                 >
-                  {selectedPhotos.map((photo, idx) => (
-                    <View key={`${photo.uri}-${idx}`} style={styles.mediaThumbWrap}>
-                      <Image source={{ uri: photo.uri }} style={styles.mediaThumb} />
-                      <Pressable
-                        onPress={() => handleRemovePhoto(idx)}
-                        style={styles.removeMediaBtn}
-                        disabled={isBusy}
+                  {selectedPhotos.map((photo, idx) => {
+                    const ratio =
+                      photo.width > 0 && photo.height > 0 ? photo.width / photo.height : 1;
+                    const thumbWidth = Math.round(Math.max(108, Math.min(200, 144 * ratio)));
+                    return (
+                      <View
+                        key={`${photo.uri}-${idx}`}
+                        style={[styles.mediaThumbWrap, { width: thumbWidth }]}
                       >
-                        <X size={13} color="#FFFFFF" />
-                      </Pressable>
-                    </View>
-                  ))}
+                        <Image
+                          source={{ uri: photo.uri }}
+                          style={styles.mediaThumb}
+                          resizeMode="cover"
+                        />
+                        <View style={styles.thumbIndexPill}>
+                          <AppText style={styles.thumbIndexText}>{idx + 1}</AppText>
+                        </View>
+                        <Pressable
+                          onPress={() => handleRemovePhoto(idx)}
+                          style={styles.removeMediaBtn}
+                          hitSlop={6}
+                        >
+                          <X size={13} color="#FFFFFF" />
+                        </Pressable>
+                      </View>
+                    );
+                  })}
 
-                  {selectedPhotos.length < MAX_PHOTOS ? (
-                    <Pressable
-                      onPress={handlePickFromLibrary}
-                      style={styles.addMoreTile}
-                      disabled={isBusy}
-                    >
-                      <Plus size={22} color="#64748B" />
-                      <AppText style={styles.addMoreText}>Thêm ảnh</AppText>
-                    </Pressable>
-                  ) : null}
+                  <Pressable
+                    onPress={handlePickFromLibrary}
+                    style={({ pressed }) => [styles.addMoreTile, pressed && styles.pressed]}
+                  >
+                    <Plus size={22} color="#64748B" />
+                    <AppText style={styles.addMoreText}>Thêm ảnh</AppText>
+                  </Pressable>
                 </ScrollView>
               </View>
             ) : null}
@@ -431,8 +396,11 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
             <View style={styles.toolsRow}>
               <Pressable
                 onPress={handlePickFromLibrary}
-                disabled={isBusy}
-                style={[styles.toolChip, selectedPhotos.length > 0 && styles.toolChipActive]}
+                style={({ pressed }) => [
+                  styles.toolChip,
+                  selectedPhotos.length > 0 && styles.toolChipActive,
+                  pressed && styles.pressed,
+                ]}
               >
                 <ImagePlus
                   size={15}
@@ -445,17 +413,20 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
                 </AppText>
               </Pressable>
 
-              <Pressable onPress={handleTakePhoto} disabled={isBusy} style={styles.toolChip}>
+              <Pressable
+                onPress={handleTakePhoto}
+                style={({ pressed }) => [styles.toolChip, pressed && styles.pressed]}
+              >
                 <Camera size={15} color="#475569" />
                 <AppText style={styles.toolText}>Chụp ảnh</AppText>
               </Pressable>
 
               <Pressable
                 onPress={() => setActivePanel((prev) => (prev === "location" ? null : "location"))}
-                disabled={isBusy}
-                style={[
+                style={({ pressed }) => [
                   styles.toolChip,
                   (activePanel === "location" || Boolean(locationName)) && styles.toolChipActive,
+                  pressed && styles.pressed,
                 ]}
               >
                 <MapPin
@@ -476,10 +447,10 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
 
               <Pressable
                 onPress={() => setActivePanel((prev) => (prev === "service" ? null : "service"))}
-                disabled={isBusy}
-                style={[
+                style={({ pressed }) => [
                   styles.toolChip,
                   (activePanel === "service" || Boolean(selectedService)) && styles.toolChipActive,
+                  pressed && styles.pressed,
                 ]}
               >
                 <Compass
@@ -501,10 +472,10 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
 
               <Pressable
                 onPress={() => setActivePanel((prev) => (prev === "tags" ? null : "tags"))}
-                disabled={isBusy}
-                style={[
+                style={({ pressed }) => [
                   styles.toolChip,
                   (activePanel === "tags" || Boolean(tagsText.trim())) && styles.toolChipActive,
+                  pressed && styles.pressed,
                 ]}
               >
                 <Hash
@@ -660,8 +631,7 @@ export default function CreatePostBottomSheet({ visible, profile, onClose, onSub
       <View style={styles.footerNote}>
         <Pressable
           onPress={handleCycleVisibility}
-          disabled={isBusy}
-          style={styles.visibilityBtn}
+          style={({ pressed }) => [styles.visibilityBtn, pressed && styles.pressed]}
           hitSlop={6}
         >
           <VisibilityIcon size={14} color="#475569" />
@@ -679,13 +649,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: spacing.md,
-    paddingVertical: 10,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: "#F1F5F9",
   },
   cancelBtn: {
-    paddingVertical: 4,
+    paddingVertical: 6,
     paddingHorizontal: 4,
+    minWidth: 52,
   },
   cancelText: {
     fontSize: 15,
@@ -696,13 +667,14 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "800",
     color: "#0F172A",
+    letterSpacing: -0.2,
   },
   postBtn: {
     backgroundColor: "#0F172A",
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingVertical: 8,
     borderRadius: radius.full,
-    minWidth: 68,
+    minWidth: 72,
     alignItems: "center",
   },
   postBtnDisabled: {
@@ -713,20 +685,8 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: "#FFFFFF",
   },
-  progressBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
-    backgroundColor: "#F0F9FF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#BAE6FD",
-  },
-  progressText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#0369A1",
+  pressed: {
+    opacity: 0.72,
   },
   bodyScroll: {
     flex: 1,
@@ -771,9 +731,9 @@ const styles = StyleSheet.create({
   },
   contentInput: {
     fontSize: 15.5,
-    lineHeight: 22,
+    lineHeight: 22.5,
     color: "#0F172A",
-    minHeight: 92,
+    minHeight: 96,
     textAlignVertical: "top",
     padding: 0,
   },
@@ -817,7 +777,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   photoStripWrap: {
-    gap: 6,
+    gap: 8,
+    marginTop: 2,
   },
   photoStripHeader: {
     flexDirection: "row",
@@ -825,37 +786,60 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   photoCountLabel: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#334155",
+  },
+  clearPhotosText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#64748B",
+    color: "#E11D48",
   },
   mediaPreviewList: {
     gap: 8,
-    paddingVertical: 2,
+    paddingRight: 12,
   },
   mediaThumbWrap: {
+    height: 144,
+    borderRadius: 14,
+    overflow: "hidden",
     position: "relative",
+    backgroundColor: "#F1F5F9",
+    borderWidth: 1,
+    borderColor: "rgba(15, 23, 42, 0.08)",
   },
   mediaThumb: {
-    width: 108,
-    height: 108,
-    borderRadius: 14,
-    backgroundColor: "#E2E8F0",
+    width: "100%",
+    height: "100%",
+  },
+  thumbIndexPill: {
+    position: "absolute",
+    bottom: 6,
+    left: 6,
+    backgroundColor: "rgba(15, 23, 42, 0.72)",
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  thumbIndexText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
   removeMediaBtn: {
     position: "absolute",
     top: 6,
     right: 6,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: "rgba(15, 23, 42, 0.78)",
     alignItems: "center",
     justifyContent: "center",
   },
   addMoreTile: {
-    width: 108,
-    height: 108,
+    width: 104,
+    height: 144,
     borderRadius: 14,
     borderWidth: 1.5,
     borderStyle: "dashed",
@@ -863,24 +847,25 @@ const styles = StyleSheet.create({
     backgroundColor: "#F8FAFC",
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
+    gap: 6,
   },
   addMoreText: {
     fontSize: 12,
-    fontWeight: "600",
+    fontWeight: "700",
     color: "#64748B",
   },
   toolsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 7,
+    gap: 8,
+    paddingTop: 4,
   },
   toolChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
     borderRadius: radius.full,
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
@@ -888,7 +873,7 @@ const styles = StyleSheet.create({
   },
   toolChipActive: {
     backgroundColor: "#F0F9FF",
-    borderColor: "#7DD3FC",
+    borderColor: "#BAE6FD",
   },
   toolText: {
     fontSize: 12.5,
@@ -897,6 +882,7 @@ const styles = StyleSheet.create({
   },
   toolTextActive: {
     color: colors.brandPrimary,
+    fontWeight: "700",
   },
   panelBox: {
     backgroundColor: "#F8FAFC",
@@ -921,14 +907,14 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13.5,
     color: "#0F172A",
-    paddingVertical: 7,
+    paddingVertical: 6,
   },
   applyBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     backgroundColor: "#0F172A",
-    borderRadius: radius.full,
+    borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
@@ -951,22 +937,23 @@ const styles = StyleSheet.create({
     borderColor: "#E2E8F0",
     borderRadius: radius.full,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 5,
   },
   locPillActive: {
     backgroundColor: "#F0F9FF",
     borderColor: "#7DD3FC",
   },
   locPillText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "600",
     color: "#334155",
   },
   locPillTextActive: {
     color: "#0284C7",
+    fontWeight: "700",
   },
   emptyPanelText: {
-    fontSize: 12.5,
+    fontSize: 13,
     color: "#64748B",
     textAlign: "center",
     paddingVertical: 8,
@@ -981,7 +968,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
     borderColor: "#E2E8F0",
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 8,
   },
   serviceRowActive: {
@@ -1017,8 +1004,8 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 13,
-    color: "#BE123C",
     fontWeight: "600",
+    color: "#BE123C",
   },
   footerNote: {
     flexDirection: "row",
@@ -1026,29 +1013,30 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: spacing.md,
     paddingTop: 10,
-    paddingBottom: 4,
+    paddingBottom: 6,
     borderTopWidth: 1,
     borderTopColor: "#F1F5F9",
+    backgroundColor: "#FFFFFF",
   },
   visibilityBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    paddingVertical: 5,
     paddingHorizontal: 10,
-    paddingVertical: 6,
     borderRadius: radius.full,
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
     borderColor: "#E2E8F0",
   },
   visibilityText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: "600",
-    color: "#475569",
+    color: "#334155",
   },
   charCount: {
-    fontSize: 11.5,
-    color: "#94A3B8",
+    fontSize: 12,
     fontWeight: "600",
+    color: "#94A3B8",
   },
 });

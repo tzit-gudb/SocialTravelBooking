@@ -1,5 +1,5 @@
 import React from "react";
-import { Search } from "lucide-react";
+import { Bot, Search } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 
@@ -25,6 +25,12 @@ const STATUS_BADGE = {
 const TYPE_LABELS = {
   post: "Bài viết",
   comment: "Bình luận",
+  review: "Đánh giá",
+};
+
+const AI_LABEL_STYLES = {
+  HATE: "bg-rose-50 text-rose-700 border-rose-200",
+  OFFENSIVE: "bg-amber-50 text-amber-700 border-amber-200",
 };
 
 /**
@@ -108,6 +114,7 @@ export default function AdminReportsTable({
             <option value="all">Tất cả loại nội dung</option>
             <option value="post">Bài viết</option>
             <option value="comment">Bình luận</option>
+            <option value="review">Đánh giá dịch vụ</option>
           </select>
         </div>
       </div>
@@ -187,16 +194,37 @@ export default function AdminReportsTable({
                     </td>
 
                     <td className="py-4 px-4">
-                      <span className="text-xs text-ink-body line-clamp-2 max-w-xs">
-                        {report.reason}
-                      </span>
+                      <div className="space-y-1 max-w-xs">
+                        {report.source === "ai_moderation" && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                              AI_LABEL_STYLES[report.ai_label] ||
+                              "bg-indigo-50 text-indigo-700 border-indigo-200"
+                            }`}
+                          >
+                            <Bot className="w-3 h-3" />
+                            AI Phát hiện
+                            {report.ai_label ? ` · ${report.ai_label}` : ""}
+                            {typeof report.ai_toxic_prob === "number"
+                              ? ` (${Math.round(report.ai_toxic_prob * 100)}%)`
+                              : ""}
+                          </span>
+                        )}
+                        <span className="text-xs text-ink-body line-clamp-2 block">
+                          {report.reason}
+                        </span>
+                      </div>
                     </td>
 
                     <td className="py-4 px-4">
                       <span className="text-sm font-medium text-ink-primary block">
                         {report.reporter?.name || "--"}
                       </span>
-                      <span className="text-xs text-ink-subtle">{report.reporter?.email}</span>
+                      {report.reporter?.email ? (
+                        <span className="text-xs text-ink-subtle">{report.reporter.email}</span>
+                      ) : report.source === "ai_moderation" ? (
+                        <span className="text-xs text-indigo-600 font-medium">ViSoBERT 5A</span>
+                      ) : null}
                     </td>
 
                     <td className="py-4 px-4">

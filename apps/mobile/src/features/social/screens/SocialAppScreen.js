@@ -16,10 +16,13 @@ import {
   Compass,
   Heart,
   Home,
+  ImagePlus,
   LogIn,
   PlusSquare,
   Search,
+  ShieldAlert,
   User,
+  X,
 } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import FloatingToast from "../../../components/common/FloatingToast";
@@ -31,6 +34,7 @@ import socialService from "../services/socialService";
 import SocialAvatar from "../components/SocialAvatar";
 import SocialOnboardingView from "../components/SocialOnboardingView";
 import SocialPostCard from "../components/SocialPostCard";
+import { SocialFeedSkeleton } from "../components/SocialSkeletons";
 import CreatePostBottomSheet from "../components/CreatePostBottomSheet";
 import CommentsBottomSheet from "../components/CommentsBottomSheet";
 import EditProfileBottomSheet from "../components/EditProfileBottomSheet";
@@ -67,6 +71,10 @@ export default function SocialAppScreen({ navigation }) {
   const [feedMode, setFeedMode] = useState("for_you"); // "for_you" | "following"
   const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
 
+  // Bài đăng đang gửi (optimistic "Đang đăng...") & thông báo từ chối kiểm duyệt AI
+  const [pendingPosts, setPendingPosts] = useState([]);
+  const [moderationBanner, setModerationBanner] = useState("");
+
   // BottomSheets
   const [composeVisible, setComposeVisible] = useState(false);
   const [activeCommentPost, setActiveCommentPost] = useState(null);
@@ -96,6 +104,12 @@ export default function SocialAppScreen({ navigation }) {
     const pages = feedQuery.data?.pages || [];
     const seen = new Set();
     const flattened = [];
+    for (const pending of pendingPosts) {
+      if (!seen.has(pending.id)) {
+        seen.add(pending.id);
+        flattened.push(pending);
+      }
+    }
     for (const page of pages) {
       for (const item of page?.items || []) {
         if (!seen.has(item.id)) {
@@ -105,7 +119,7 @@ export default function SocialAppScreen({ navigation }) {
       }
     }
     return flattened;
-  }, [feedQuery.data]);
+  }, [feedQuery.data, pendingPosts]);
 
   const isLoadingFeed = feedQuery.isPending;
 
@@ -251,28 +265,139 @@ export default function SocialAppScreen({ navigation }) {
     }
   };
 
-  const handleCreatePost = async (payload) => {
+  const handleDismissOptimisticPost = useCallback((tempId) => {
+    setPendingPosts((prev) => prev.filter((p) => p.id !== tempId));
+  }, []);
+
+  /**
+   * Luồng đăng bài lạc quan ("Đang đăng..."):
+   * 1. Hiện bài viết tạm ở đầu bảng tin với nhãn "Đang tải ảnh lên..." / "Đang đăng bài viết..."
+   * 2. Tải ảnh song song (không giới hạn số ảnh) -> Gửi API để AI kiểm duyệt ngầm
+   * 3. Nếu hợp lệ -> thay thế bằng bài viết chính thức; Nếu bị AI từ chối -> gỡ bài tạm & hiện thông báo
+   */
+  const handleCreatePost = async (draft) => {
+    const tempId = `pending-post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const photos = Array.isArray(draft?.photos) ? draft.photos : [];
+    const initialLabel =
+      photos.length > 0 ? `Đang tải ảnh lên (0/${photos.length})...` : "Đang đăng bài viết...";
+
+    const optimisticPost = {
+      id: tempId,
+      content: draft?.content || "",
+      location_name: draft?.location_name || null,
+      service: draft?.service || null,
+      visibility: draft?.visibility || "public",
+      tags: (draft?.tags || []).map((name, idx) => ({ id: `t-${idx}`, name, display_name: name })),
+      media: photos.map((photo, idx) => ({
+        id: `m-${idx}`,
+        url: photo.uri,
+        width: photo.width,
+        height: photo.height,
+      })),
+      created_at: new Date().toISOString(),
+      is_owner: true,
+      is_liked: false,
+      is_saved: false,
+      likes_count: 0,
+      comments_count: 0,
+      _optimisticStatus: "posting",
+      _optimisticLabel: initialLabel,
+      author: {
+        id: socialProfile?.user_id || user?.id,
+        display_name: socialProfile?.display_name || "Bạn",
+        username: socialProfile?.username || "traveler",
+        avatar_url: socialProfile?.avatar_url || null,
+        is_verified: Boolean(socialProfile?.is_verified),
+      },
+    };
+
+    setModerationBanner("");
+    setActiveTab("home");
+    setPendingPosts((prev) => [optimisticPost, ...prev]);
+
     try {
-      const res = await socialService.createPost(payload);
-      if (res?.data) {
+      let uploadedUrls = [];
+      if (photos.length > 0) {
+        uploadedUrls = await socialService.uploadPostImages(photos, ({ completed, total }) => {
+          setPendingPosts((prev) =>
+            prev.map((item) =>
+              item.id === tempId
+                ? {
+                    ...item,
+                    _optimisticLabel:
+                      completed < total
+                        ? `Đang tải ảnh lên (${completed}/${total})...`
+                        : "Đang đăng bài viết...",
+                  }
+                : item,
+            ),
+          );
+        });
+
+        if (uploadedUrls.length === 0) {
+          throw new Error("Không thể tải hình ảnh lên máy chủ. Vui lòng thử lại.");
+        }
+      }
+
+      setPendingPosts((prev) =>
+        prev.map((item) =>
+          item.id === tempId ? { ...item, _optimisticLabel: "Đang đăng bài viết..." } : item,
+        ),
+      );
+
+      const res = await socialService.createPost({
+        content: draft?.content || "",
+        location_name: draft?.location_name,
+        service_id: draft?.service_id,
+        visibility: draft?.visibility || "public",
+        tags: draft?.tags || [],
+        media_urls: uploadedUrls,
+      });
+
+      const created = res?.data;
+      const isRejected = created?.moderation?.status === "rejected";
+
+      if (isRejected) {
+        setPendingPosts((prev) => prev.filter((item) => item.id !== tempId));
+        const rejectMsg =
+          created?.moderation?.message ||
+          "Bài viết không thể hiển thị do không phù hợp với tiêu chuẩn cộng đồng.";
+        setModerationBanner(rejectMsg);
+        return { rejected: true };
+      }
+
+      if (created) {
+        setPendingPosts((prev) => prev.filter((item) => item.id !== tempId));
         queryClient.setQueriesData({ queryKey: ["mobile", "social", "feed"] }, (oldData) => {
           if (!oldData?.pages?.length) return oldData;
           const [firstPage, ...rest] = oldData.pages;
+          const existing = (firstPage.items || []).filter((p) => p.id !== created.id);
           return {
             ...oldData,
-            pages: [{ ...firstPage, items: [res.data, ...(firstPage.items || [])] }, ...rest],
+            pages: [{ ...firstPage, items: [created, ...existing] }, ...rest],
           };
         });
         setSocialProfile((prev) =>
           prev ? { ...prev, posts_count: (prev.posts_count || 0) + 1 } : prev,
         );
         setProfileRefreshKey((k) => k + 1);
-        setActiveTab("home");
         return { success: true };
       }
-      return { error: "Không thể đăng bài viết lúc này." };
+
+      throw new Error("Không thể đăng bài viết lúc này.");
     } catch (err) {
-      return { error: err?.message || "Đăng bài thất bại, vui lòng thử lại." };
+      setPendingPosts((prev) =>
+        prev.map((item) =>
+          item.id === tempId
+            ? {
+                ...item,
+                _optimisticStatus: "failed",
+                _optimisticError: err?.message || "Đăng bài thất bại, vui lòng thử lại.",
+              }
+            : item,
+        ),
+      );
+      return { error: err?.message || "Đăng bài thất bại." };
     }
   };
 
@@ -498,10 +623,13 @@ export default function SocialAppScreen({ navigation }) {
           <AppText style={styles.whatsNewName} numberOfLines={1}>
             {socialProfile?.display_name || "Du khách"}
           </AppText>
-          <AppText style={styles.whatsNewPrompt}>Có gì mới?</AppText>
+          <AppText style={styles.whatsNewPrompt}>Có gì mới? Chia sẻ chuyến đi...</AppText>
         </View>
-        <View style={styles.whatsNewPill}>
-          <AppText style={styles.whatsNewPillText}>Đăng</AppText>
+        <View style={styles.whatsNewRight}>
+          <ImagePlus size={18} color="#64748B" />
+          <View style={styles.whatsNewPill}>
+            <AppText style={styles.whatsNewPillText}>Đăng</AppText>
+          </View>
         </View>
       </Pressable>
 
@@ -527,6 +655,24 @@ export default function SocialAppScreen({ navigation }) {
           </AppText>
         </Pressable>
       </View>
+
+      {/* Banner thông báo khi bài viết bị hệ thống kiểm duyệt AI từ chối */}
+      {moderationBanner ? (
+        <View style={styles.moderationAlertBanner}>
+          <ShieldAlert size={18} color="#B45309" />
+          <View style={styles.moderationAlertBody}>
+            <AppText style={styles.moderationAlertTitle}>Bài viết chưa được hiển thị</AppText>
+            <AppText style={styles.moderationAlertText}>{moderationBanner}</AppText>
+          </View>
+          <Pressable
+            onPress={() => setModerationBanner("")}
+            hitSlop={10}
+            style={styles.moderationAlertClose}
+          >
+            <X size={16} color="#92400E" />
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -541,6 +687,7 @@ export default function SocialAppScreen({ navigation }) {
         onDeletePost={handleDeletePost}
         onPressTag={handlePressTag}
         onPressService={handlePressService}
+        onDismissOptimistic={handleDismissOptimisticPost}
       />
     ),
     [
@@ -551,6 +698,7 @@ export default function SocialAppScreen({ navigation }) {
       handleDeletePost,
       handlePressTag,
       handlePressService,
+      handleDismissOptimisticPost,
     ],
   );
 
@@ -580,12 +728,7 @@ export default function SocialAppScreen({ navigation }) {
 
     // 2. Đang kiểm tra trạng thái social_profiles
     if (isLoadingProfile) {
-      return (
-        <View style={styles.centerLoader}>
-          <ActivityIndicator size="large" color="#0F172A" />
-          <AppText style={styles.loaderLabel}>Đang kết nối cộng đồng...</AppText>
-        </View>
-      );
+      return <SocialFeedSkeleton count={3} />;
     }
 
     // 3. Chưa khởi tạo tài khoản MXH -> Hiện màn hình khởi tạo
@@ -667,9 +810,7 @@ export default function SocialAppScreen({ navigation }) {
         }
         ListEmptyComponent={
           isLoadingFeed ? (
-            <View style={styles.feedLoader}>
-              <ActivityIndicator color="#0F172A" />
-            </View>
+            <SocialFeedSkeleton count={3} />
           ) : (
             <View style={styles.emptyFeedBox}>
               <AppText style={styles.emptyFeedTitle}>
@@ -927,16 +1068,51 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: "#94A3B8",
   },
+  whatsNewRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
   whatsNewPill: {
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: radius.full,
-    backgroundColor: "#F1F5F9",
+    backgroundColor: "#0F172A",
   },
   whatsNewPillText: {
     fontSize: 12.5,
     fontWeight: "700",
-    color: "#475569",
+    color: "#FFFFFF",
+  },
+  moderationAlertBanner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    marginHorizontal: spacing.md,
+    marginTop: 12,
+    marginBottom: 4,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+  },
+  moderationAlertBody: {
+    flex: 1,
+    gap: 2,
+  },
+  moderationAlertTitle: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#92400E",
+  },
+  moderationAlertText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: "#92400E",
+  },
+  moderationAlertClose: {
+    padding: 2,
   },
   feedTabs: {
     flexDirection: "row",

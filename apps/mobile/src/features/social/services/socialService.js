@@ -132,18 +132,30 @@ export const socialService = {
     };
   },
 
-  async uploadPostImages(assets = []) {
+  async uploadPostImages(assets = [], onProgress) {
     const validAssets = Array.isArray(assets) ? assets.filter((a) => a?.uri) : [];
     if (validAssets.length === 0) return [];
 
-    const uploadedUrls = [];
-    for (const asset of validAssets) {
-      const uploaded = await uploadSingleMedia("post", asset, 1280);
-      if (uploaded?.url) {
-        uploadedUrls.push(uploaded.url);
-      }
+    // Tải song song theo lô 3 ảnh để hỗ trợ đăng nhiều ảnh nhanh & giữ nguyên thứ tự gốc
+    const CONCURRENCY = 3;
+    const orderedResults = new Array(validAssets.length).fill(null);
+    let completed = 0;
+
+    for (let start = 0; start < validAssets.length; start += CONCURRENCY) {
+      const batch = validAssets.slice(start, start + CONCURRENCY);
+      await Promise.all(
+        batch.map(async (asset, offset) => {
+          const uploaded = await uploadSingleMedia("post", asset, 1280);
+          if (uploaded?.url) {
+            orderedResults[start + offset] = uploaded.url;
+          }
+          completed += 1;
+          onProgress?.({ completed, total: validAssets.length });
+        }),
+      );
     }
-    return uploadedUrls;
+
+    return orderedResults.filter(Boolean);
   },
 
   async getLocations() {
