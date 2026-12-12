@@ -12,6 +12,7 @@ use App\Models\ProviderProfile;
 use App\Models\Review;
 use App\Models\Service;
 use App\Models\User;
+use App\Services\ReviewService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -350,8 +351,8 @@ class ReviewRatingTest extends TestCase
             ])
             ->assertCreated();
 
-        /** @var \App\Services\ReviewService $reviewService */
-        $reviewService = app(\App\Services\ReviewService::class);
+        /** @var ReviewService $reviewService */
+        $reviewService = app(ReviewService::class);
         $review1 = Review::findOrFail($r1Res->json('data.review.id'));
         $review2 = Review::findOrFail($r2Res->json('data.review.id'));
 

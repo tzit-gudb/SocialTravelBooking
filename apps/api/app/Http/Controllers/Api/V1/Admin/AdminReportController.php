@@ -17,6 +17,7 @@ class AdminReportController extends Controller
     public function __construct(
         private readonly ReviewService $reviewService
     ) {}
+
     /**
      * GET /api/v1/admin/reports
      * Danh sách báo cáo vi phạm cộng đồng (bài viết / bình luận).

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Events\ReviewUpdated;
+use App\Jobs\AnalyzeReviewSentimentJob;
 use App\Models\Booking;
 use App\Models\ProviderProfile;
 use App\Models\Review;
@@ -764,7 +765,7 @@ class ReviewService
             return;
         }
 
-        $jobClass = \App\Jobs\AnalyzeReviewSentimentJob::class;
+        $jobClass = AnalyzeReviewSentimentJob::class;
         if (class_exists($jobClass)) {
             $jobClass::dispatch($review->id);
         }

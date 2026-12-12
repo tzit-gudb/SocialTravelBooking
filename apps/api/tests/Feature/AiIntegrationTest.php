@@ -19,6 +19,7 @@ use App\Models\ReviewAspectSentiment;
 use App\Models\Service;
 use App\Models\ServiceAspectSummary;
 use App\Models\User;
+use App\Services\AiClientService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -338,7 +339,7 @@ class AiIntegrationTest extends TestCase
         ]);
 
         (new ModerateSocialContentJob('post', $post->id))->handle(
-            app(\App\Services\AiClientService::class)
+            app(AiClientService::class)
         );
 
         $this->assertTrue((bool) $post->fresh()->is_hidden);

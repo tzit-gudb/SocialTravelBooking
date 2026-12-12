@@ -30,6 +30,7 @@ class SocialService
     public function __construct(
         private readonly AiClientService $aiClient
     ) {}
+
     /**
      * Lấy trạng thái & thông tin hồ sơ MXH của người dùng hiện tại.
      */
