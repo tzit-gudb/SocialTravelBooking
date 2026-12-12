@@ -1,15 +1,55 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, {
+  Suspense,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
+import { Outlet } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import AdminSidebar from "../components/AdminSidebar";
 import { FloatingToastStack } from "../../../components/ui/FloatingToast";
+import Skeleton from "../../../components/ui/Skeleton";
 import { echo } from "../../../lib/echo";
+import { queryKeys } from "../../../lib/queryClient";
 import { formatCurrencyVnd } from "../../provider/models/serviceFormModel";
 
+const InsideAdminLayoutContext = createContext(false);
+
+function MainContentFallback() {
+  return (
+    <div className="space-y-6 animate-pulse">
+      <div className="space-y-2">
+        <Skeleton className="h-7 w-64 rounded-lg" />
+        <Skeleton className="h-4 w-96 rounded-md" />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Skeleton className="h-28 rounded-2xl" />
+        <Skeleton className="h-28 rounded-2xl" />
+        <Skeleton className="h-28 rounded-2xl" />
+      </div>
+      <Skeleton className="h-72 rounded-2xl" />
+    </div>
+  );
+}
+
 /**
- * Layout dùng chung cho toàn bộ các trang Quản trị viên (Admin).
- * Lắng nghe kênh bảo mật `private-admin.operations` cho Rút tiền, KYC, Kiểm duyệt dịch vụ & Báo cáo vi phạm.
+ * Layout bền vững (Persistent Layout) cho toàn bộ các trang Quản trị viên (Admin).
+ * Khi dùng qua Nested Route (<Outlet />), Sidebar và kết nối Reverb giữ nguyên xuyên suốt,
+ * không bao giờ unmount hay nhấp nháy khi chuyển tab.
  */
 export default function AdminLayout({ children, pendingCount }) {
+  const isAlreadyInsideLayout = useContext(InsideAdminLayoutContext);
+
+  if (isAlreadyInsideLayout) {
+    return <>{children}</>;
+  }
+
+  return <AdminLayoutShell pendingCount={pendingCount}>{children}</AdminLayoutShell>;
+}
+
+function AdminLayoutShell({ children, pendingCount }) {
   const queryClient = useQueryClient();
   const [liveAlerts, setLiveAlerts] = useState([]);
 
@@ -26,8 +66,18 @@ export default function AdminLayout({ children, pendingCount }) {
       setLiveAlerts((prev) => [...prev.slice(-2), { ...nextAlert, id }]);
     };
 
+    const patchBadge = (key, count) => {
+      if (count === undefined || count === null) return;
+      queryClient.setQueryData(queryKeys.adminBadges(), (prev) => ({
+        ...(prev || {}),
+        [key]: Number(count),
+      }));
+    };
+
     const handleWithdrawalEvent = (payload) => {
+      patchBadge("pending_withdrawals", payload?.actionable_count);
       window.dispatchEvent(new CustomEvent("stb:withdrawal-updated", { detail: payload }));
+      queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
       queryClient.invalidateQueries({ queryKey: ["admin", "withdrawals"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
 
@@ -61,7 +111,9 @@ export default function AdminLayout({ children, pendingCount }) {
     };
 
     const handleKycEvent = (payload) => {
+      patchBadge("pending_kyc", payload?.pending_count);
       window.dispatchEvent(new CustomEvent("stb:kyc-updated", { detail: payload }));
+      queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
       queryClient.invalidateQueries({ queryKey: ["admin", "kyc"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
 
@@ -77,6 +129,8 @@ export default function AdminLayout({ children, pendingCount }) {
     };
 
     const handleServiceModerationEvent = (payload) => {
+      patchBadge("pending_services", payload?.pending_count);
+      queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
       queryClient.invalidateQueries({ queryKey: ["admin", "services"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
 
@@ -91,8 +145,10 @@ export default function AdminLayout({ children, pendingCount }) {
       }
     };
 
-    const handleContentReportEvent = (payload) => {
+    const handleContentReportCreated = (payload) => {
+      patchBadge("pending_reports", payload?.pending_count);
       window.dispatchEvent(new CustomEvent("stb:report-updated", { detail: payload }));
+      queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
       queryClient.invalidateQueries({ queryKey: ["admin", "reports"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
 
@@ -105,28 +161,54 @@ export default function AdminLayout({ children, pendingCount }) {
       });
     };
 
+    const handleContentReportUpdated = (payload) => {
+      patchBadge("pending_reports", payload?.pending_count);
+      queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
+      queryClient.invalidateQueries({ queryKey: ["admin", "reports"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    };
+
+    const handleBookingUpdated = () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
+      queryClient.invalidateQueries({ queryKey: ["admin", "bookings"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    };
+
+    const handleCampaignUpdated = () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "campaigns"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    };
+
     channel.listen(".withdrawal.updated", handleWithdrawalEvent);
     channel.listen(".kyc.status.updated", handleKycEvent);
     channel.listen(".service.moderation.updated", handleServiceModerationEvent);
-    channel.listen(".content.report.created", handleContentReportEvent);
+    channel.listen(".content.report.created", handleContentReportCreated);
+    channel.listen(".content.report.updated", handleContentReportUpdated);
+    channel.listen(".booking.updated", handleBookingUpdated);
+    channel.listen(".campaign.updated", handleCampaignUpdated);
 
     return () => {
       channel.stopListening(".withdrawal.updated", handleWithdrawalEvent);
       channel.stopListening(".kyc.status.updated", handleKycEvent);
       channel.stopListening(".service.moderation.updated", handleServiceModerationEvent);
-      channel.stopListening(".content.report.created", handleContentReportEvent);
+      channel.stopListening(".content.report.created", handleContentReportCreated);
+      channel.stopListening(".content.report.updated", handleContentReportUpdated);
+      channel.stopListening(".booking.updated", handleBookingUpdated);
+      channel.stopListening(".campaign.updated", handleCampaignUpdated);
     };
   }, [queryClient]);
 
   return (
-    <div className="min-h-screen bg-surface-base flex flex-col lg:flex-row">
-      <AdminSidebar pendingCount={pendingCount} />
+    <InsideAdminLayoutContext.Provider value={true}>
+      <div className="min-h-screen bg-surface-base flex flex-col lg:flex-row">
+        <AdminSidebar pendingCount={pendingCount} />
 
-      <main className="flex-1 p-6 sm:p-8 lg:p-10 max-w-7xl w-full mx-auto overflow-y-auto">
-        {children}
-      </main>
+        <main className="flex-1 p-6 sm:p-8 lg:p-10 max-w-7xl w-full mx-auto overflow-y-auto">
+          <Suspense fallback={<MainContentFallback />}>{children ?? <Outlet />}</Suspense>
+        </main>
 
-      <FloatingToastStack items={liveAlerts} onDismiss={dismissAlert} />
-    </div>
+        <FloatingToastStack items={liveAlerts} onDismiss={dismissAlert} />
+      </div>
+    </InsideAdminLayoutContext.Provider>
   );
 }

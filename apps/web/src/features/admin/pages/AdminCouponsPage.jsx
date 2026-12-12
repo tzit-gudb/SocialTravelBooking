@@ -1,18 +1,23 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import AdminCouponsTable from "../components/AdminCouponsTable";
 import CouponFormModal from "../components/CouponFormModal";
 import CouponGrantModal from "../components/CouponGrantModal";
 import adminCouponApi from "../services/adminCouponApi";
 
+const DEFAULT_COUNTS = { all: 0, active: 0, upcoming: 0, expired: 0 };
+
 /**
  * Screen Orchestrator: Trang Quản lý Mã ưu đãi toàn sàn & Tặng mã cho Tourist (Route: /admin/coupons)
  */
 export default function AdminCouponsPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "all";
   const [searchInput, setSearchInput, searchQuery] = useDebouncedUrlSearch(
@@ -20,23 +25,26 @@ export default function AdminCouponsPage() {
     setSearchParams,
   );
 
-  const [coupons, setCoupons] = useState([]);
-  const [counts, setCounts] = useState({ all: 0, active: 0, upcoming: 0, expired: 0 });
+  const [toast, setToast] = useState(null);
+  const [dismissedError, setDismissedError] = useState(null);
+  const [formTarget, setFormTarget] = useState(null); // null = đóng, {} = tạo mới, {id,...} = sửa
+  const [grantTarget, setGrantTarget] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = (type, message) => {
+    setToast({ type, message });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+  };
 
   useEffect(() => {
-    if (!searchParams.has("status")) {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set("status", "all");
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [searchParams, setSearchParams]);
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const updateParam = (key, value, emptyWhen = null, replace = false) => {
+    if (key === "status" && value === statusFilter) return;
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -48,86 +56,181 @@ export default function AdminCouponsPage() {
     );
   };
 
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [toast, setToast] = useState(null);
+  const activeQueryKey = queryKeys.adminCoupons({ status: statusFilter, q: searchQuery });
 
-  const [formTarget, setFormTarget] = useState(null); // null = đóng, {} = tạo mới, {id,...} = sửa
-  const [grantTarget, setGrantTarget] = useState(null);
-
-  const showToast = (type, message) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
-  };
-
-  const loadCoupons = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await adminCouponApi.listCoupons({
+  const {
+    data: couponsResponse,
+    isLoading,
+    isFetching,
+    error: loadError,
+  } = useQuery({
+    queryKey: activeQueryKey,
+    queryFn: () =>
+      adminCouponApi.listCoupons({
         status: statusFilter,
         q: searchQuery,
-      });
-      setCoupons(res?.data || []);
-      if (res?.counts) setCounts(res.counts);
-    } catch (err) {
-      showToast("error", err?.message || "Không thể tải danh sách mã ưu đãi.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, searchQuery]);
+      }),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-  useEffect(() => {
-    loadCoupons();
-  }, [loadCoupons]);
+  const activeToast =
+    toast ||
+    (loadError && loadError !== dismissedError
+      ? { type: "error", message: loadError?.message || "Không thể tải danh sách mã ưu đãi." }
+      : null);
 
-  const handleSaveCoupon = async (payload, couponId) => {
-    setIsSubmitting(true);
-    try {
-      const res = couponId
-        ? await adminCouponApi.updateCoupon(couponId, payload)
-        : await adminCouponApi.createCoupon(payload);
+  const coupons = couponsResponse?.data || [];
+  const counts = couponsResponse?.counts || DEFAULT_COUNTS;
+
+  const invalidateRelated = () => {
+    queryClient.invalidateQueries({ queryKey: ["admin", "coupons"] });
+    queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
+    queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: ({ payload, couponId }) =>
+      couponId
+        ? adminCouponApi.updateCoupon(couponId, payload)
+        : adminCouponApi.createCoupon(payload),
+    onSuccess: (res, variables) => {
       showToast("success", res?.message || "Đã lưu mã ưu đãi thành công.");
       setFormTarget(null);
-      await loadCoupons();
-    } catch (err) {
+
+      if (res?.data) {
+        const saved = res.data;
+        const matchesFilter = statusFilter === "all" || saved.computed_status === statusFilter;
+
+        queryClient.setQueryData(activeQueryKey, (prev) => {
+          if (!prev) return prev;
+          const prevList = Array.isArray(prev.data) ? prev.data : [];
+          const nextCounts = { ...(prev.counts || DEFAULT_COUNTS) };
+
+          if (variables.couponId) {
+            const existing = prevList.find((c) => c.id === variables.couponId);
+            if (
+              existing?.computed_status &&
+              saved.computed_status &&
+              existing.computed_status !== saved.computed_status
+            ) {
+              nextCounts[existing.computed_status] = Math.max(
+                0,
+                (nextCounts[existing.computed_status] || 0) - 1,
+              );
+              nextCounts[saved.computed_status] = (nextCounts[saved.computed_status] || 0) + 1;
+            }
+            return {
+              ...prev,
+              counts: nextCounts,
+              data: matchesFilter
+                ? prevList.map((c) => (c.id === variables.couponId ? saved : c))
+                : prevList.filter((c) => c.id !== variables.couponId),
+            };
+          }
+
+          nextCounts.all = (nextCounts.all || 0) + 1;
+          if (saved.computed_status) {
+            nextCounts[saved.computed_status] = (nextCounts[saved.computed_status] || 0) + 1;
+          }
+          return {
+            ...prev,
+            counts: nextCounts,
+            data: matchesFilter ? [saved, ...prevList.filter((c) => c.id !== saved.id)] : prevList,
+          };
+        });
+      }
+
+      invalidateRelated();
+    },
+    onError: (err) => {
       showToast("error", err?.message || "Không thể lưu mã ưu đãi.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+    },
+  });
 
-  const handleDeleteCoupon = async (coupon) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa mã ưu đãi "${coupon.code}"?`)) return;
-    try {
-      const res = await adminCouponApi.deleteCoupon(coupon.id);
+  const deleteMutation = useMutation({
+    mutationFn: (coupon) => adminCouponApi.deleteCoupon(coupon.id),
+    onSuccess: (res, coupon) => {
       showToast("success", res?.message || "Đã xóa mã ưu đãi.");
-      await loadCoupons();
-    } catch (err) {
+      queryClient.setQueryData(activeQueryKey, (prev) => {
+        if (!prev) return prev;
+        const prevList = Array.isArray(prev.data) ? prev.data : [];
+        const nextCounts = { ...(prev.counts || DEFAULT_COUNTS) };
+        nextCounts.all = Math.max(0, (nextCounts.all || 0) - 1);
+        if (coupon.computed_status && nextCounts[coupon.computed_status] !== undefined) {
+          nextCounts[coupon.computed_status] = Math.max(
+            0,
+            (nextCounts[coupon.computed_status] || 0) - 1,
+          );
+        }
+        return {
+          ...prev,
+          counts: nextCounts,
+          data: prevList.filter((c) => c.id !== coupon.id),
+        };
+      });
+      invalidateRelated();
+    },
+    onError: (err) => {
       showToast("error", err?.message || "Không thể xóa mã ưu đãi.");
-    }
-  };
+    },
+  });
 
-  const handleConfirmGrant = async (couponId, payload) => {
-    setIsSubmitting(true);
-    try {
-      const res = await adminCouponApi.grantCouponToTourists(couponId, payload);
+  const grantMutation = useMutation({
+    mutationFn: ({ couponId, payload }) => adminCouponApi.grantCouponToTourists(couponId, payload),
+    onSuccess: (res, variables) => {
       showToast("success", res?.message || "Đã tặng mã ưu đãi cho khách du lịch.");
       setGrantTarget(null);
-      await loadCoupons();
-    } catch (err) {
+      queryClient.setQueryData(activeQueryKey, (prev) => {
+        if (!prev) return prev;
+        const prevList = Array.isArray(prev.data) ? prev.data : [];
+        return {
+          ...prev,
+          data: prevList.map((c) =>
+            c.id === variables.couponId
+              ? {
+                  ...c,
+                  grants_count:
+                    res?.total_grants !== undefined
+                      ? res.total_grants
+                      : (c.grants_count || 0) + (res?.granted_count || 0),
+                }
+              : c,
+          ),
+        };
+      });
+      invalidateRelated();
+    },
+    onError: (err) => {
       showToast("error", err?.message || "Không thể tặng mã ưu đãi.");
-    } finally {
-      setIsSubmitting(false);
-    }
+    },
+  });
+
+  const isSubmitting = saveMutation.isPending || grantMutation.isPending;
+
+  const handleSaveCoupon = (payload, couponId) => {
+    saveMutation.mutate({ payload, couponId });
+  };
+
+  const handleDeleteCoupon = (coupon) => {
+    if (!window.confirm(`Bạn có chắc chắn muốn xóa mã ưu đãi "${coupon.code}"?`)) return;
+    deleteMutation.mutate(coupon);
+  };
+
+  const handleConfirmGrant = (couponId, payload) => {
+    grantMutation.mutate({ couponId, payload });
   };
 
   return (
     <AdminLayout>
       <FloatingToast
-        open={Boolean(toast)}
-        tone={toast?.type === "error" ? "error" : "success"}
-        message={toast?.message || ""}
-        onClose={() => setToast(null)}
+        open={Boolean(activeToast)}
+        tone={activeToast?.type === "error" ? "error" : "success"}
+        message={activeToast?.message || ""}
+        onClose={() => {
+          if (toast) setToast(null);
+          else if (loadError) setDismissedError(loadError);
+        }}
       />
 
       <div className="space-y-6">
@@ -151,18 +254,22 @@ export default function AdminCouponsPage() {
           </button>
         </div>
 
-        <AdminCouponsTable
-          coupons={coupons}
-          isLoading={isLoading}
-          statusFilter={statusFilter}
-          onStatusFilterChange={(val) => updateParam("status", val || "all")}
-          searchQuery={searchInput}
-          onSearchChange={setSearchInput}
-          counts={counts}
-          onEdit={(c) => setFormTarget(c)}
-          onDelete={handleDeleteCoupon}
-          onOpenGrant={(c) => setGrantTarget(c)}
-        />
+        <div
+          className={`transition-opacity ${isFetching && !isLoading ? "opacity-75" : "opacity-100"}`}
+        >
+          <AdminCouponsTable
+            coupons={coupons}
+            isLoading={isLoading}
+            statusFilter={statusFilter}
+            onStatusFilterChange={(val) => updateParam("status", val || "all")}
+            searchQuery={searchInput}
+            onSearchChange={setSearchInput}
+            counts={counts}
+            onEdit={(c) => setFormTarget(c)}
+            onDelete={handleDeleteCoupon}
+            onOpenGrant={(c) => setGrantTarget(c)}
+          />
+        </div>
       </div>
 
       <CouponFormModal

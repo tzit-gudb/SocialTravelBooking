@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   CheckCircle2,
@@ -14,8 +15,12 @@ import ProviderLayout from "../layouts/ProviderLayout";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import { echo } from "../../../lib/echo";
 import providerReviewApi from "../services/providerReviewApi";
+
+const DEFAULT_REVIEW_COUNTS = { all: 0, unreplied: 0, replied: 0, avg_rating: 0 };
+const DEFAULT_REVIEW_META = { current_page: 1, last_page: 1, per_page: 15, total: 0 };
 
 const REPLY_TABS = [
   { id: "all", label: "Tất cả" },
@@ -95,6 +100,7 @@ function renderStars(count) {
  * Trang Quản lý Đánh giá từ Du khách & Phản hồi (/provider/reviews).
  */
 export default function ProviderReviewsPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const replyFilter = searchParams.get("reply_status") || "all";
   const ratingFilter = searchParams.get("rating") || "all";
@@ -104,47 +110,42 @@ export default function ProviderReviewsPage() {
     setSearchParams,
   );
 
-  const [providerId, setProviderId] = useState(null);
-  const [reviews, setReviews] = useState([]);
-  const [counts, setCounts] = useState({ all: 0, unreplied: 0, replied: 0, avg_rating: 0 });
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 15, total: 0 });
-  const [isLoading, setIsLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
-
   const [activeReplyId, setActiveReplyId] = useState(null);
   const [replyDraft, setReplyDraft] = useState("");
-  const [isSubmittingReply, setIsSubmittingReply] = useState(false);
 
-  const loadReviews = useCallback(async () => {
-    try {
-      const res = await providerReviewApi.listReviews({
-        reply_status: replyFilter,
-        rating: ratingFilter,
-        q: searchQuery,
-        page: currentPage,
-        per_page: 15,
-      });
-      if (res?.provider_id) setProviderId(res.provider_id);
-      setReviews(Array.isArray(res?.data) ? res.data : []);
-      if (res?.counts) setCounts(res.counts);
-      if (res?.meta) setMeta(res.meta);
-    } catch (err) {
-      setFeedback({ type: "error", message: err?.message || "Không thể tải danh sách đánh giá." });
-    } finally {
-      setIsLoading(false);
-    }
-  }, [replyFilter, ratingFilter, searchQuery, currentPage]);
+  const reviewParams = {
+    reply_status: replyFilter,
+    rating: ratingFilter,
+    q: searchQuery,
+    page: currentPage,
+    per_page: 15,
+  };
 
-  useEffect(() => {
-    loadReviews();
-  }, [loadReviews]);
+  const {
+    data: reviewsResponse,
+    isLoading,
+    error: reviewsError,
+  } = useQuery({
+    queryKey: queryKeys.providerReviews(reviewParams),
+    queryFn: () => providerReviewApi.listReviews(reviewParams),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
+
+  const providerId = reviewsResponse?.provider_id ?? null;
+  const reviews = Array.isArray(reviewsResponse?.data) ? reviewsResponse.data : [];
+  const counts = reviewsResponse?.counts || DEFAULT_REVIEW_COUNTS;
+  const meta = reviewsResponse?.meta || DEFAULT_REVIEW_META;
 
   useEffect(() => {
     if (!providerId) return undefined;
 
     const channel = echo.private(`provider.${providerId}`);
     const handleReviewUpdated = () => {
-      loadReviews();
+      queryClient.invalidateQueries({ queryKey: ["provider", "reviews"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
     };
 
     channel.listen(".review.updated", handleReviewUpdated);
@@ -152,10 +153,9 @@ export default function ProviderReviewsPage() {
     return () => {
       channel.stopListening(".review.updated", handleReviewUpdated);
     };
-  }, [providerId, loadReviews]);
+  }, [providerId, queryClient]);
 
   const updateFilterParam = (key, value) => {
-    setIsLoading(true);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set(key, value);
@@ -170,14 +170,47 @@ export default function ProviderReviewsPage() {
     setFeedback(null);
   };
 
-  const handleSubmitReply = async (e, reviewId) => {
-    e.preventDefault();
-    if (!replyDraft.trim()) return;
+  const replyMutation = useMutation({
+    mutationFn: ({ reviewId, replyText }) => providerReviewApi.replyReview(reviewId, replyText),
+    onMutate: () => {
+      setFeedback(null);
+    },
+    onSuccess: (res, { reviewId, replyText }) => {
+      const repliedText = res?.data?.provider_reply ?? replyText;
+      const repliedAt = res?.data?.provider_replied_at ?? new Date().toISOString();
 
-    setIsSubmittingReply(true);
-    setFeedback(null);
-    try {
-      const res = await providerReviewApi.replyReview(reviewId, replyDraft.trim());
+      queryClient.setQueriesData({ queryKey: ["provider", "reviews"] }, (old) => {
+        if (!old || !Array.isArray(old.data)) return old;
+        const target = old.data.find((item) => item.id === reviewId);
+        const wasUnreplied = target ? !target.provider_reply : false;
+
+        const nextData = old.data.map((item) =>
+          item.id === reviewId
+            ? {
+                ...item,
+                ...(res?.data || {}),
+                provider_reply: repliedText,
+                provider_replied_at: repliedAt,
+              }
+            : item,
+        );
+
+        const nextCounts =
+          wasUnreplied && old.counts
+            ? {
+                ...old.counts,
+                unreplied: Math.max(0, Number(old.counts.unreplied || 0) - 1),
+                replied: Number(old.counts.replied || 0) + 1,
+              }
+            : old.counts;
+
+        return {
+          ...old,
+          data: nextData,
+          counts: nextCounts,
+        };
+      });
+
       setActiveReplyId(null);
       setReplyDraft("");
       setFeedback({
@@ -185,13 +218,28 @@ export default function ProviderReviewsPage() {
         message: res?.message || "Đã gửi phản hồi đánh giá tới du khách!",
       });
       setTimeout(() => setFeedback(null), 4500);
-      await loadReviews();
-    } catch (err) {
+
+      queryClient.invalidateQueries({ queryKey: ["provider", "reviews"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+    },
+    onError: (err) => {
       setFeedback({ type: "error", message: err?.message || "Gửi phản hồi thất bại." });
-    } finally {
-      setIsSubmittingReply(false);
-    }
+    },
+  });
+
+  const handleSubmitReply = (e, reviewId) => {
+    e.preventDefault();
+    if (!replyDraft.trim() || replyMutation.isPending) return;
+    replyMutation.mutate({ reviewId, replyText: replyDraft.trim() });
   };
+
+  const isSubmittingReply = replyMutation.isPending;
+  const displayFeedback =
+    feedback ||
+    (reviewsError
+      ? { type: "error", message: reviewsError?.message || "Không thể tải danh sách đánh giá." }
+      : null);
 
   return (
     <ProviderLayout
@@ -199,20 +247,20 @@ export default function ProviderReviewsPage() {
       subtitle="Theo dõi điểm đánh giá trung bình, nhận xét thực tế sau chuyến đi và phản hồi để tăng uy tín cơ sở."
     >
       <div className="space-y-6">
-        {feedback ? (
+        {displayFeedback ? (
           <div
             className={`p-3.5 rounded-xl border text-sm font-medium flex items-center gap-2 ${
-              feedback.type === "success"
+              displayFeedback.type === "success"
                 ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                 : "bg-rose-50 border-rose-200 text-rose-700"
             }`}
           >
-            {feedback.type === "success" ? (
+            {displayFeedback.type === "success" ? (
               <CheckCircle2 className="w-4 h-4 shrink-0" />
             ) : (
               <AlertCircle className="w-4 h-4 shrink-0" />
             )}
-            <span>{feedback.message}</span>
+            <span>{displayFeedback.message}</span>
           </div>
         ) : null}
 
@@ -542,7 +590,6 @@ export default function ProviderReviewsPage() {
                   type="button"
                   disabled={meta.current_page <= 1}
                   onClick={() => {
-                    setIsLoading(true);
                     setSearchParams((prev) => {
                       const next = new URLSearchParams(prev);
                       next.set("page", String(meta.current_page - 1));
@@ -557,7 +604,6 @@ export default function ProviderReviewsPage() {
                   type="button"
                   disabled={meta.current_page >= meta.last_page}
                   onClick={() => {
-                    setIsLoading(true);
                     setSearchParams((prev) => {
                       const next = new URLSearchParams(prev);
                       next.set("page", String(meta.current_page + 1));

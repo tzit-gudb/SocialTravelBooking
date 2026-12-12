@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Plus,
   Search,
@@ -18,19 +19,16 @@ import ProviderLayout from "../layouts/ProviderLayout";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
 import { ServiceGridSkeleton } from "../../../components/ui/Skeleton";
+import { queryKeys } from "../../../lib/queryClient";
 import ServiceFormStepper from "../components/ServiceFormStepper";
 import ProviderServiceDetailView from "../components/ProviderServiceDetailView";
 import providerServiceApi from "../services/providerServiceApi";
 import { SERVICE_STATUS_CONFIG, formatCurrencyVnd } from "../models/serviceFormModel";
 
 export default function ServiceManagementPage() {
-  const [services, setServices] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [locations, setLocations] = useState([]);
-
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const queryClient = useQueryClient();
   const [feedback, setFeedback] = useState(null);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
 
   // Filters & Mode đồng bộ với URL
   const [searchParams, setSearchParams] = useSearchParams();
@@ -40,9 +38,10 @@ export default function ServiceManagementPage() {
     setSearchParams,
   );
   const modeParam = searchParams.get("mode");
+  const createParam = searchParams.get("create");
   const editIdParam = searchParams.get("id");
   const viewMode =
-    modeParam === "create"
+    modeParam === "create" || createParam === "1" || createParam === "true"
       ? "create"
       : modeParam === "edit" && editIdParam
         ? "edit"
@@ -50,51 +49,74 @@ export default function ServiceManagementPage() {
           ? "detail"
           : "list";
 
-  const [editingService, setEditingService] = useState(null);
+  const [selectedSummary, setSelectedSummary] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
-  useEffect(() => {
-    if (viewMode === "list" && !searchParams.has("status")) {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set("status", "all");
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [viewMode, searchParams, setSearchParams]);
+  const servicesQueryParams = { status: statusFilter, q: searchQuery };
+  const {
+    data: servicesResponse,
+    isLoading,
+    error: servicesError,
+  } = useQuery({
+    queryKey: queryKeys.providerServices(servicesQueryParams),
+    queryFn: () => providerServiceApi.listServices(servicesQueryParams),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-  useEffect(() => {
-    if (
-      (viewMode === "edit" || viewMode === "detail") &&
-      editIdParam &&
-      String(editingService?.id) !== String(editIdParam)
-    ) {
-      let mounted = true;
-      setIsSubmitting(true);
-      providerServiceApi
-        .getService(editIdParam)
-        .then((res) => {
-          if (mounted && res?.data) setEditingService(res.data);
-        })
-        .catch((err) => {
-          if (mounted) {
-            setFeedback({
-              type: "error",
-              message: err?.message || "Không thể tải chi tiết dịch vụ.",
-            });
-          }
-        })
-        .finally(() => {
-          if (mounted) setIsSubmitting(false);
-        });
-      return () => {
-        mounted = false;
+  const services = Array.isArray(servicesResponse?.data) ? servicesResponse.data : [];
+
+  const { data: metaData } = useQuery({
+    queryKey: queryKeys.providerServiceMeta(),
+    queryFn: async () => {
+      const [catRes, locRes] = await Promise.all([
+        providerServiceApi.fetchCategories().catch(() => ({ data: [] })),
+        providerServiceApi.fetchLocations().catch(() => ({ data: [] })),
+      ]);
+      return {
+        categories: Array.isArray(catRes?.data) ? catRes.data : [],
+        locations: Array.isArray(locRes?.data) ? locRes.data : [],
       };
+    },
+    staleTime: 10 * 60 * 1000,
+  });
+
+  const categories = metaData?.categories || [];
+  const locations = metaData?.locations || [];
+
+  const {
+    data: detailResponse,
+    isLoading: isLoadingDetail,
+    error: detailError,
+  } = useQuery({
+    queryKey: ["provider", "service-detail", String(editIdParam || "")],
+    queryFn: () => providerServiceApi.getService(editIdParam),
+    enabled: (viewMode === "edit" || viewMode === "detail") && Boolean(editIdParam),
+    staleTime: 45 * 1000,
+  });
+
+  const editingService =
+    viewMode === "create"
+      ? null
+      : detailResponse?.data ||
+        (selectedSummary && String(selectedSummary.id) === String(editIdParam)
+          ? selectedSummary
+          : services.find((s) => String(s.id) === String(editIdParam)) || null);
+
+  const invalidateServiceRelatedQueries = (serviceId) => {
+    queryClient.invalidateQueries({
+      queryKey: ["provider", "services"],
+      predicate: (query) => query.queryKey[2] !== "meta",
+    });
+    if (serviceId) {
+      queryClient.invalidateQueries({
+        queryKey: ["provider", "service-detail", String(serviceId)],
+      });
     }
-  }, [viewMode, editIdParam, editingService?.id]);
+    queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+    queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+    queryClient.invalidateQueries({ queryKey: queryKeys.providerCampaigns() });
+  };
 
   const handleStatusFilterChange = (nextStatus) => {
     setSearchParams((prev) => {
@@ -105,96 +127,50 @@ export default function ServiceManagementPage() {
   };
 
   const returnToListUrl = () => {
-    setEditingService(null);
+    setSelectedSummary(null);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete("mode");
       next.delete("id");
-      if (!next.has("status")) next.set("status", "all");
+      next.delete("create");
       return next;
     });
   };
 
-  const loadServices = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await providerServiceApi.listServices({
-        status: statusFilter,
-        q: searchQuery,
-      });
-      setServices(res?.data || []);
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err?.message || "Không thể tải danh sách dịch vụ.",
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, searchQuery]);
-
-  useEffect(() => {
-    loadServices();
-  }, [loadServices]);
-
-  useEffect(() => {
-    Promise.all([
-      providerServiceApi.fetchCategories().catch(() => ({ data: [] })),
-      providerServiceApi.fetchLocations().catch(() => ({ data: [] })),
-    ]).then(([catRes, locRes]) => {
-      setCategories(catRes?.data || []);
-      setLocations(locRes?.data || []);
-    });
-  }, []);
-
   const handleOpenCreate = () => {
     setFeedback(null);
-    setEditingService(null);
+    setSelectedSummary(null);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("mode", "create");
       next.delete("id");
+      next.delete("create");
       return next;
     });
   };
 
-  const openServiceMode = async (mode, serviceSummary) => {
+  const openServiceMode = (mode, serviceSummary) => {
     setFeedback(null);
-    setEditingService(serviceSummary);
+    setSelectedSummary(serviceSummary);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("mode", mode);
       next.set("id", String(serviceSummary.id));
+      next.delete("create");
       return next;
     });
-    setIsSubmitting(true);
-    try {
-      const res = await providerServiceApi.getService(serviceSummary.id);
-      if (res?.data) setEditingService(res.data);
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err?.message || "Không thể tải chi tiết dịch vụ.",
-      });
-    } finally {
-      setIsSubmitting(false);
-    }
   };
 
   const handleOpenDetail = (serviceSummary) => openServiceMode("detail", serviceSummary);
 
   const handleOpenEdit = (serviceSummary) => openServiceMode("edit", serviceSummary);
 
-  const handleSaveService = async (payload, pendingFiles, pendingCoverIndex) => {
-    setIsSubmitting(true);
-    setFeedback(null);
-    try {
-      let res;
-      if (viewMode === "edit" && editingService?.id) {
-        res = await providerServiceApi.updateService(editingService.id, payload);
-      } else {
-        res = await providerServiceApi.createService(payload);
-      }
+  const saveServiceMutation = useMutation({
+    mutationFn: async ({ isEdit, serviceId, payload, pendingFiles, pendingCoverIndex }) => {
+      const res =
+        isEdit && serviceId
+          ? await providerServiceApi.updateService(serviceId, payload)
+          : await providerServiceApi.createService(payload);
 
       const savedService = res?.data;
 
@@ -206,6 +182,39 @@ export default function ServiceManagementPage() {
         );
       }
 
+      return savedService;
+    },
+    onMutate: () => {
+      setFeedback(null);
+    },
+    onSuccess: (savedService, { isEdit, payload }) => {
+      if (savedService?.id) {
+        queryClient.setQueriesData({ queryKey: ["provider", "services"] }, (old) => {
+          if (!old || !Array.isArray(old.data)) return old;
+          const exists = old.data.some((item) => item.id === savedService.id);
+          if (exists) {
+            return {
+              ...old,
+              data: old.data.map((item) =>
+                item.id === savedService.id ? { ...item, ...savedService } : item,
+              ),
+            };
+          }
+          if (!isEdit) {
+            return { ...old, data: [savedService, ...old.data] };
+          }
+          return old;
+        });
+
+        queryClient.setQueryData(
+          ["provider", "service-detail", String(savedService.id)],
+          (old) => ({
+            ...(old || {}),
+            data: { ...(old?.data || {}), ...savedService },
+          }),
+        );
+      }
+
       setFeedback({
         type: "success",
         message:
@@ -214,24 +223,35 @@ export default function ServiceManagementPage() {
             : "Đã lưu bản nháp dịch vụ thành công.",
       });
       returnToListUrl();
-      await loadServices();
-      return savedService;
-    } finally {
-      setIsSubmitting(false);
-    }
+      invalidateServiceRelatedQueries(savedService?.id);
+    },
+  });
+
+  const handleSaveService = async (payload, pendingFiles, pendingCoverIndex) => {
+    return saveServiceMutation.mutateAsync({
+      isEdit: viewMode === "edit" && Boolean(editingService?.id),
+      serviceId: editingService?.id,
+      payload,
+      pendingFiles,
+      pendingCoverIndex,
+    });
   };
 
   const handleUploadMedia = async (serviceId, files, coverIndex) => {
-    setIsSubmitting(true);
+    setIsUploadingMedia(true);
     try {
       const res = await providerServiceApi.uploadMedia(serviceId, files, coverIndex);
       setFeedback({ type: "success", message: "Tải lên album ảnh thành công." });
+      queryClient.invalidateQueries({
+        queryKey: ["provider", "services"],
+        predicate: (query) => query.queryKey[2] !== "meta",
+      });
       return res?.data || [];
     } catch (err) {
       setFeedback({ type: "error", message: err?.message || "Không thể tải lên tệp media." });
       return null;
     } finally {
-      setIsSubmitting(false);
+      setIsUploadingMedia(false);
     }
   };
 
@@ -239,6 +259,10 @@ export default function ServiceManagementPage() {
     try {
       const res = await providerServiceApi.setCoverMedia(serviceId, mediaId);
       setFeedback({ type: "success", message: "Đã cập nhật ảnh bìa dịch vụ." });
+      queryClient.invalidateQueries({
+        queryKey: ["provider", "services"],
+        predicate: (query) => query.queryKey[2] !== "meta",
+      });
       return res?.data;
     } catch (err) {
       setFeedback({ type: "error", message: err?.message || "Không thể đặt ảnh bìa." });
@@ -250,28 +274,64 @@ export default function ServiceManagementPage() {
     try {
       await providerServiceApi.deleteMedia(serviceId, mediaId);
       setFeedback({ type: "success", message: "Đã xóa tệp khỏi album." });
+      queryClient.invalidateQueries({
+        queryKey: ["provider", "services"],
+        predicate: (query) => query.queryKey[2] !== "meta",
+      });
     } catch (err) {
       setFeedback({ type: "error", message: err?.message || "Không thể xóa tệp media." });
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    setIsSubmitting(true);
-    try {
-      await providerServiceApi.deleteService(deleteTarget.id);
+  const deleteServiceMutation = useMutation({
+    mutationFn: (serviceId) => providerServiceApi.deleteService(serviceId),
+    onSuccess: (_, deletedId) => {
+      queryClient.setQueriesData({ queryKey: ["provider", "services"] }, (old) => {
+        if (!old || !Array.isArray(old.data)) return old;
+        return {
+          ...old,
+          data: old.data.filter((item) => item.id !== deletedId),
+        };
+      });
+      queryClient.removeQueries({
+        queryKey: ["provider", "service-detail", String(deletedId)],
+      });
       setFeedback({ type: "success", message: "Đã xóa dịch vụ thành công." });
       setDeleteTarget(null);
-      await loadServices();
-    } catch (err) {
+      invalidateServiceRelatedQueries();
+    },
+    onError: (err) => {
       setFeedback({ type: "error", message: err?.message || "Không thể xóa dịch vụ." });
-    } finally {
-      setIsSubmitting(false);
-    }
+    },
+  });
+
+  const handleConfirmDelete = () => {
+    if (!deleteTarget || deleteServiceMutation.isPending) return;
+    deleteServiceMutation.mutate(deleteTarget.id);
   };
 
+  const isSubmitting =
+    saveServiceMutation.isPending ||
+    deleteServiceMutation.isPending ||
+    isUploadingMedia ||
+    isLoadingDetail;
+
+  const displayFeedback =
+    feedback ||
+    (servicesError
+      ? {
+          type: "error",
+          message: servicesError?.message || "Không thể tải danh sách dịch vụ.",
+        }
+      : detailError
+        ? {
+            type: "error",
+            message: detailError?.message || "Không thể tải chi tiết dịch vụ.",
+          }
+        : null);
+
   return (
-    <ProviderLayout serviceBadge={String(services.length)}>
+    <ProviderLayout>
       <div className="space-y-6">
         {/* Page Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -296,20 +356,20 @@ export default function ServiceManagementPage() {
         </div>
 
         {/* Feedback Banner */}
-        {feedback && (
+        {displayFeedback && (
           <div
             className={`p-4 rounded-2xl flex items-center gap-2.5 text-sm font-medium ${
-              feedback.type === "success"
+              displayFeedback.type === "success"
                 ? "bg-status-success-bg text-status-success"
                 : "bg-status-danger-bg text-status-danger"
             }`}
           >
-            {feedback.type === "success" ? (
+            {displayFeedback.type === "success" ? (
               <CheckCircle2 className="w-4 h-4 shrink-0" />
             ) : (
               <AlertCircle className="w-4 h-4 shrink-0" />
             )}
-            <span>{feedback.message}</span>
+            <span>{displayFeedback.message}</span>
           </div>
         )}
 

@@ -1,10 +1,12 @@
 import React, { Suspense, lazy } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import Typography from "../components/ui/Typography";
+import AdminLayout from "../features/admin/layouts/AdminLayout";
+import ProviderLayout from "../features/provider/layouts/ProviderLayout";
 
-// Route-based Code Splitting: tách bundle độc lập cho Auth, Admin Portal & Provider Portal
+// Route-based Code Splitting: tách bundle độc lập cho từng trang
 const AuthPage = lazy(() => import("../features/auth/pages/AuthPage"));
 const PlatformUnsupportedPage = lazy(
   () => import("../features/auth/pages/PlatformUnsupportedPage"),
@@ -60,28 +62,12 @@ function LoadingScreen() {
   );
 }
 
-/**
- * Bảo vệ Route cho trang Onboarding của Provider:
- * - Nếu chưa đăng nhập -> Chuyển về trang đăng nhập (/auth).
- * - Nếu đã đăng nhập nhưng vai trò không phải provider -> Chuyển sang 404.
- * - Nếu Provider đã được phê duyệt chính thức (status: approved) -> Chuyển thẳng vào dashboard.
- */
 function ProviderOnboardingRoute({ children }) {
   const { isAuthenticated, isLoading, user, role } = useAuth();
 
   if (isLoading) return <LoadingScreen />;
-
-  // 1. Chặn khách chưa đăng nhập xem trang onboarding -> Quay về trang đăng nhập /auth
-  if (!isAuthenticated) {
-    return <Navigate to="/auth" replace />;
-  }
-
-  // 2. Chặn người dùng có vai trò khác không phải provider
-  if (role !== "provider") {
-    return <Navigate to="/404" replace />;
-  }
-
-  // 3. Nếu hồ sơ đã được duyệt chính thức thì không cần vào lại onboarding
+  if (!isAuthenticated) return <Navigate to="/auth" replace />;
+  if (role !== "provider") return <Navigate to="/404" replace />;
   if (user?.provider_profile?.status === "approved") {
     return <Navigate to="/provider/dashboard" replace />;
   }
@@ -89,27 +75,15 @@ function ProviderOnboardingRoute({ children }) {
   return children;
 }
 
-/**
- * Bảo vệ Route theo phân quyền (Role-based Guard):
- * - Nếu chưa đăng nhập -> Luôn chuyển về trang đăng nhập (/auth).
- * - Nếu đã đăng nhập nhưng vai trò không nằm trong danh sách được phép -> Chuyển sang trang 404.
- */
 function ProtectedRoute({ allowedRoles, allowUnapprovedProvider = false, children }) {
   const { isAuthenticated, isLoading, user, role } = useAuth();
 
   if (isLoading) return <LoadingScreen />;
-
-  // 1. Chưa đăng nhập -> Chuyển về trang đăng nhập /auth
-  if (!isAuthenticated) {
-    return <Navigate to="/auth" replace />;
-  }
-
-  // 2. Đã đăng nhập nhưng vai trò không nằm trong danh sách được phép -> Chuyển sang 404
+  if (!isAuthenticated) return <Navigate to="/auth" replace />;
   if (allowedRoles && !allowedRoles.includes(role)) {
     return <Navigate to="/404" replace />;
   }
 
-  // 3. Chặn Provider vào Dashboard vận hành nếu chưa hoàn thành onboarding hoặc chưa được duyệt KYC
   if (
     !allowUnapprovedProvider &&
     role === "provider" &&
@@ -121,14 +95,21 @@ function ProtectedRoute({ allowedRoles, allowUnapprovedProvider = false, childre
   return children;
 }
 
-/**
- * Tự động chuyển hướng khỏi trang /auth nếu đã đăng nhập
- */
+function ApprovedProviderGuard() {
+  const { user, role } = useAuth();
+  if (
+    role === "provider" &&
+    (!user?.provider_profile || user?.provider_profile?.status !== "approved")
+  ) {
+    return <Navigate to="/provider/onboarding" replace />;
+  }
+  return <Outlet />;
+}
+
 function GuestRoute({ children }) {
   const { isAuthenticated, isLoading, user, role, getDashboardRouteByRole } = useAuth();
 
   if (isLoading) return <LoadingScreen />;
-
   if (isAuthenticated) {
     return <Navigate to={getDashboardRouteByRole(role, user)} replace />;
   }
@@ -139,297 +120,124 @@ function GuestRoute({ children }) {
 export default function AppRouter() {
   return (
     <BrowserRouter>
-      <Suspense fallback={<LoadingScreen />}>
-        <Routes>
-          {/* Trang chủ điều hướng về /auth hoặc bảng điều khiển */}
-          <Route
-            path="/"
-            element={
-              <GuestRoute>
-                <Navigate to="/auth" replace />
-              </GuestRoute>
-            }
-          />
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <GuestRoute>
+              <Navigate to="/auth" replace />
+            </GuestRoute>
+          }
+        />
 
-          {/* Trang Đăng nhập / Đăng ký */}
-          <Route
-            path="/auth"
-            element={
+        <Route
+          path="/auth"
+          element={
+            <Suspense fallback={<LoadingScreen />}>
               <GuestRoute>
                 <AuthPage />
               </GuestRoute>
-            }
-          />
+            </Suspense>
+          }
+        />
 
-          {/* Trang lỗi 404 chuyên biệt */}
-          <Route path="/404" element={<NotFoundPage />} />
+        <Route
+          path="/404"
+          element={
+            <Suspense fallback={<LoadingScreen />}>
+              <NotFoundPage />
+            </Suspense>
+          }
+        />
 
-          {/* Trang thông báo giới hạn nền tảng cho vai trò chưa hỗ trợ trên Web (ví dụ: Tourist) */}
-          <Route path="/unsupported" element={<PlatformUnsupportedPage />} />
+        <Route
+          path="/unsupported"
+          element={
+            <Suspense fallback={<LoadingScreen />}>
+              <PlatformUnsupportedPage />
+            </Suspense>
+          }
+        />
 
-          {/* Trang Khởi tạo / Thiết lập hồ sơ Nhà cung cấp dịch vụ (Onboarding) - Bảo vệ nghiêm ngặt */}
-          <Route
-            path="/onboarding"
-            element={
+        <Route
+          path="/onboarding"
+          element={
+            <Suspense fallback={<LoadingScreen />}>
               <ProviderOnboardingRoute>
                 <ProviderOnboardingPage />
               </ProviderOnboardingRoute>
-            }
-          />
-          <Route
-            path="/provider/onboarding"
-            element={
+            </Suspense>
+          }
+        />
+        <Route
+          path="/provider/onboarding"
+          element={
+            <Suspense fallback={<LoadingScreen />}>
               <ProviderOnboardingRoute>
                 <ProviderOnboardingPage />
               </ProviderOnboardingRoute>
-            }
-          />
+            </Suspense>
+          }
+        />
 
-          {/* Phân hệ Quản trị viên (Admin) - Tách route riêng biệt */}
-          {/* 1. Route Tổng quan vận hành */}
-          <Route
-            path="/admin/dashboard"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminDashboardPage />
-              </ProtectedRoute>
-            }
-          />
+        {/* Phân hệ Quản trị viên (Admin) — Persistent Layout Route giữ nguyên Sidebar & Echo */}
+        <Route
+          path="/admin"
+          element={
+            <ProtectedRoute allowedRoles={["admin"]}>
+              <AdminLayout />
+            </ProtectedRoute>
+          }
+        >
+          <Route index element={<Navigate to="/admin/dashboard" replace />} />
+          <Route path="dashboard" element={<AdminDashboardPage />} />
+          <Route path="providers" element={<AdminProviderKycPage />} />
+          <Route path="kyc" element={<AdminProviderKycPage />} />
+          <Route path="services" element={<AdminServiceModerationPage />} />
+          <Route path="users" element={<AdminUsersPage />} />
+          <Route path="coupons" element={<AdminCouponsPage />} />
+          <Route path="campaigns" element={<AdminCampaignsPage />} />
+          <Route path="settings" element={<AdminSettingsPage />} />
+          <Route path="reports" element={<AdminReportsPage />} />
+          <Route path="bookings" element={<AdminBookingsPage />} />
+          <Route path="withdrawals" element={<AdminWithdrawalsPage />} />
+          <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
+        </Route>
 
-          {/* 2. Route riêng biệt: Kiểm duyệt Nhà cung cấp (KYC) */}
-          <Route
-            path="/admin/providers"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminProviderKycPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/kyc"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminProviderKycPage />
-              </ProtectedRoute>
-            }
-          />
+        {/* Phân hệ Nhà cung cấp (Provider) — Persistent Layout Route giữ nguyên Sidebar & Echo */}
+        <Route
+          path="/provider"
+          element={
+            <ProtectedRoute allowedRoles={["provider", "admin"]} allowUnapprovedProvider={true}>
+              <ProviderLayout />
+            </ProtectedRoute>
+          }
+        >
+          <Route path="profile" element={<ProviderProfilePage />} />
+          <Route element={<ApprovedProviderGuard />}>
+            <Route index element={<Navigate to="/provider/dashboard" replace />} />
+            <Route path="dashboard" element={<ProviderDashboardPage />} />
+            <Route path="services" element={<ServiceManagementPage />} />
+            <Route path="services/:id/availability" element={<ServiceAvailabilityPage />} />
+            <Route path="campaigns" element={<ProviderCampaignsPage />} />
+            <Route path="bookings" element={<ProviderBookingsPage />} />
+            <Route path="qr-checkin" element={<ProviderQrCheckinPage />} />
+            <Route path="wallet" element={<ProviderWalletPage />} />
+            <Route path="reviews" element={<ProviderReviewsPage />} />
+            <Route path="*" element={<Navigate to="/provider/dashboard" replace />} />
+          </Route>
+        </Route>
 
-          {/* 3. Kiểm duyệt Dịch vụ du lịch (Task #46) */}
-          <Route
-            path="/admin/services"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminServiceModerationPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 4. Quản lý Tài khoản Người dùng (Task #52) */}
-          <Route
-            path="/admin/users"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminUsersPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 5. Quản lý Mã ưu đãi toàn sàn & Tặng mã (Task #53) */}
-          <Route
-            path="/admin/coupons"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminCouponsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 5b. Chương trình khuyến mãi ngày lễ (Task #67) */}
-          <Route
-            path="/admin/campaigns"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminCampaignsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 6. Cấu hình Hệ thống: Điểm đến, Danh mục, Loại hình (Task #54) */}
-          <Route
-            path="/admin/settings"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminSettingsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 7. Kiểm duyệt Nội dung & Báo cáo Cộng đồng (Task #55) */}
-          <Route
-            path="/admin/reports"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminReportsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 8. Giám sát Đơn đặt chỗ & Đối soát Ví (Task #56) */}
-          <Route
-            path="/admin/bookings"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminBookingsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 9. Chi trả & Đối soát Rút tiền Nhà cung cấp dịch vụ (Task #30) */}
-          <Route
-            path="/admin/withdrawals"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminWithdrawalsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Route mặc định cho /admin -> Chuyển về /admin/dashboard */}
-          <Route
-            path="/admin"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <Navigate to="/admin/dashboard" replace />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/*"
-            element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <Navigate to="/admin/dashboard" replace />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Phân hệ Nhà cung cấp dịch vụ (Provider) */}
-          {/* 1. Quản lý hồ sơ đối tác kinh doanh / cá nhân (task8) */}
-          <Route
-            path="/provider/profile"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]} allowUnapprovedProvider={true}>
-                <ProviderProfilePage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 2. Quản lý Tour & Dịch vụ du lịch (task16) */}
-          <Route
-            path="/provider/services"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ServiceManagementPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 2c. Tham gia Chương trình khuyến mãi ngày lễ (Task #68) */}
-          <Route
-            path="/provider/campaigns"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ProviderCampaignsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 2b. Cấu hình Lịch phục vụ & Bảng giá theo ngày (task17) */}
-          <Route
-            path="/provider/services/:id/availability"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ServiceAvailabilityPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 3. Đơn đặt chỗ của khách (Provider) */}
-          <Route
-            path="/provider/bookings"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ProviderBookingsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 3b. Đối soát vé QR Check-in (Provider) */}
-          <Route
-            path="/provider/qr-checkin"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ProviderQrCheckinPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 3c. Ví doanh thu & Quyết toán (Provider) */}
-          <Route
-            path="/provider/wallet"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ProviderWalletPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 3d. Quản lý Đánh giá từ du khách (EPIC #31) */}
-          <Route
-            path="/provider/reviews"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ProviderReviewsPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* 4. Bảng điều hành tổng quan */}
-          <Route
-            path="/provider/dashboard"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ProviderDashboardPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Điều hướng mặc định cho /provider -> /provider/dashboard */}
-          <Route
-            path="/provider"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <Navigate to="/provider/dashboard" replace />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Fallback các route khác của provider về ProviderDashboardPage */}
-          <Route
-            path="/provider/*"
-            element={
-              <ProtectedRoute allowedRoles={["provider", "admin"]}>
-                <ProviderDashboardPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Điều hướng không gian Du khách sang trang Unsupported trên Web */}
-          <Route path="/tourist/*" element={<Navigate to="/unsupported" replace />} />
-
-          {/* Bất kỳ đường dẫn nào sai hoặc không tồn tại đều hiển thị trang 404 */}
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
-      </Suspense>
+        <Route path="/tourist/*" element={<Navigate to="/unsupported" replace />} />
+        <Route
+          path="*"
+          element={
+            <Suspense fallback={<LoadingScreen />}>
+              <NotFoundPage />
+            </Suspense>
+          }
+        />
+      </Routes>
     </BrowserRouter>
   );
 }

@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useMemo } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -15,12 +16,15 @@ import {
 import ProviderLayout from "../layouts/ProviderLayout";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
+import { queryKeys } from "../../../lib/queryClient";
 import providerAvailabilityApi from "../services/providerAvailabilityApi";
 import {
   ROOM_RANK_OPTIONS,
   createEmptyRoomType,
   formatCurrencyVnd,
 } from "../models/serviceFormModel";
+
+const EMPTY_LIST = [];
 
 function formatYmd(date) {
   const yyyy = date.getFullYear();
@@ -29,37 +33,72 @@ function formatYmd(date) {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function mergeAvailabilityEntries(existingList, payload, returnedData, basePrice) {
+  const map = new Map();
+  (existingList || []).forEach((item) => {
+    if (item?.available_date) map.set(item.available_date, item);
+  });
+
+  if (Array.isArray(returnedData) && returnedData.length > 0) {
+    returnedData.forEach((item) => {
+      if (item?.available_date) {
+        map.set(item.available_date, { ...(map.get(item.available_date) || {}), ...item });
+      }
+    });
+    return Array.from(map.values());
+  }
+
+  if (payload?.start_date) {
+    const start = new Date(`${payload.start_date}T00:00:00`);
+    const end = new Date(`${payload.end_date || payload.start_date}T00:00:00`);
+    if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
+      const cursor = new Date(start);
+      let guard = 0;
+      while (cursor <= end && guard < 366) {
+        const ymd = formatYmd(cursor);
+        const prev = map.get(ymd) || {};
+        map.set(ymd, {
+          ...prev,
+          available_date: ymd,
+          total_slots: payload.total_slots,
+          booked_slots: prev.booked_slots ?? 0,
+          price_override: payload.price_override,
+          effective_price:
+            payload.price_override !== null && payload.price_override !== undefined
+              ? payload.price_override
+              : (basePrice ?? prev.effective_price ?? 0),
+          is_blocked: payload.is_blocked,
+        });
+        cursor.setDate(cursor.getDate() + 1);
+        guard += 1;
+      }
+    }
+  }
+
+  return Array.from(map.values());
+}
+
 export default function ServiceAvailabilityPage() {
   const { id: serviceId } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const activeTab = searchParams.get("tab") === "rooms" ? "rooms" : "calendar";
   const monthParam = searchParams.get("month");
+
+  const [defaultMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
 
   const currentMonth = useMemo(() => {
     if (monthParam && /^\d{4}-\d{2}$/.test(monthParam)) {
       const [y, m] = monthParam.split("-").map(Number);
       return new Date(y, m - 1, 1);
     }
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
-  }, [monthParam]);
-
-  useEffect(() => {
-    if (!searchParams.has("tab") || !searchParams.has("month")) {
-      const ym = `${currentMonth.getFullYear()}-${String(currentMonth.getMonth() + 1).padStart(2, "0")}`;
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (!next.has("tab")) next.set("tab", "calendar");
-          if (!next.has("month")) next.set("month", ym);
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [searchParams, setSearchParams, currentMonth]);
+    return defaultMonth;
+  }, [monthParam, defaultMonth]);
 
   const setActiveTab = (nextTab) => {
     setSearchParams((prev) => {
@@ -79,12 +118,6 @@ export default function ServiceAvailabilityPage() {
     });
   };
 
-  const [serviceInfo, setServiceInfo] = useState(null);
-  const [availabilities, setAvailabilities] = useState([]);
-  const [roomTypes, setRoomTypes] = useState([]);
-
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
   // Bulk / Single Day Form State
@@ -108,35 +141,41 @@ export default function ServiceAvailabilityPage() {
     };
   }, [currentMonth]);
 
-  const loadAvailability = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await providerAvailabilityApi.getAvailability(
-        serviceId,
-        monthRange.from,
-        monthRange.to,
-      );
-      const svc = res?.data?.service || null;
-      setServiceInfo(svc);
-      setAvailabilities(res?.data?.availabilities || []);
+  const availabilityQueryKey = queryKeys.providerAvailability(serviceId, {
+    from: monthRange.from,
+    to: monthRange.to,
+  });
 
-      if (svc && (svc.type === "hotel" || svc.type === "homestay")) {
-        const roomRes = await providerAvailabilityApi.listRoomTypes(serviceId);
-        setRoomTypes(roomRes?.data || []);
-      }
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err?.message || "Không thể tải lịch phục vụ của dịch vụ.",
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  }, [serviceId, monthRange.from, monthRange.to]);
+  const {
+    data: availabilityResponse,
+    isLoading,
+    error: availabilityError,
+  } = useQuery({
+    queryKey: availabilityQueryKey,
+    queryFn: () =>
+      providerAvailabilityApi.getAvailability(serviceId, monthRange.from, monthRange.to),
+    enabled: Boolean(serviceId),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-  useEffect(() => {
-    loadAvailability();
-  }, [loadAvailability]);
+  const serviceInfo = availabilityResponse?.data?.service || null;
+  const availabilities = Array.isArray(availabilityResponse?.data?.availabilities)
+    ? availabilityResponse.data.availabilities
+    : EMPTY_LIST;
+  const isAccommodation = serviceInfo?.type === "hotel" || serviceInfo?.type === "homestay";
+
+  const roomTypesQueryKey = queryKeys.providerAvailability(serviceId, { scope: "room-types" });
+
+  const { data: roomTypesResponse } = useQuery({
+    queryKey: roomTypesQueryKey,
+    queryFn: () => providerAvailabilityApi.listRoomTypes(serviceId),
+    enabled: Boolean(serviceId && isAccommodation),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
+
+  const roomTypes = Array.isArray(roomTypesResponse?.data) ? roomTypesResponse.data : [];
 
   const availabilityMap = useMemo(() => {
     const map = {};
@@ -160,75 +199,148 @@ export default function ServiceAvailabilityPage() {
     }
   };
 
-  const handleSaveAvailability = async (e) => {
-    e.preventDefault();
-    setIsSaving(true);
-    setFeedback(null);
-    try {
-      await providerAvailabilityApi.upsertAvailability(serviceId, {
-        start_date: startDate,
-        end_date: endDate || startDate,
-        total_slots: Number(totalSlots || 0),
-        price_override: priceOverride !== "" ? Number(priceOverride) : null,
-        is_blocked: Boolean(isBlocked),
+  const invalidateAvailabilitySideEffects = (includeServices = false) => {
+    queryClient.invalidateQueries({
+      queryKey: ["provider", "availability", String(serviceId || "")],
+    });
+    if (includeServices) {
+      queryClient.invalidateQueries({
+        queryKey: ["provider", "services"],
+        predicate: (query) => query.queryKey[2] !== "meta",
       });
+    }
+    queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+    queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+  };
+
+  const saveAvailabilityMutation = useMutation({
+    mutationFn: (payload) => providerAvailabilityApi.upsertAvailability(serviceId, payload),
+    onMutate: () => {
+      setFeedback(null);
+    },
+    onSuccess: (res, payload) => {
+      queryClient.setQueryData(availabilityQueryKey, (old) => {
+        if (!old?.data) return old;
+        const merged = mergeAvailabilityEntries(
+          old.data.availabilities,
+          payload,
+          res?.data,
+          old.data.service?.base_price,
+        );
+        return {
+          ...old,
+          data: {
+            ...old.data,
+            availabilities: merged,
+          },
+        };
+      });
+
       setFeedback({
         type: "success",
         message: "Đã cập nhật lịch phục vụ & giá theo ngày thành công.",
       });
-      await loadAvailability();
-    } catch (err) {
+      invalidateAvailabilitySideEffects(false);
+    },
+    onError: (err) => {
       setFeedback({
         type: "error",
         message: err?.message || "Không thể cập nhật lịch phục vụ.",
       });
-    } finally {
-      setIsSaving(false);
-    }
+    },
+  });
+
+  const handleSaveAvailability = (e) => {
+    e.preventDefault();
+    if (saveAvailabilityMutation.isPending) return;
+    saveAvailabilityMutation.mutate({
+      start_date: startDate,
+      end_date: endDate || startDate,
+      total_slots: Number(totalSlots || 0),
+      price_override: priceOverride !== "" ? Number(priceOverride) : null,
+      is_blocked: Boolean(isBlocked),
+    });
   };
 
-  const handleCreateRoomType = async (e) => {
-    e.preventDefault();
-    if (!newRoom.name.trim() || !newRoom.base_price) return;
-    setIsSaving(true);
-    setFeedback(null);
-    try {
-      await providerAvailabilityApi.createRoomType(serviceId, {
-        name: newRoom.name.trim(),
-        rank: newRoom.rank,
-        description: newRoom.description?.trim() || null,
-        base_price: Number(newRoom.base_price),
-        total_rooms: Number(newRoom.total_rooms || 1),
-        inventory: Number(newRoom.inventory || newRoom.total_rooms || 1),
-        capacity_adults: Number(newRoom.capacity_adults || 2),
-        capacity_children: Number(newRoom.capacity_children || 0),
-        status: "active",
-      });
+  const createRoomTypeMutation = useMutation({
+    mutationFn: (payload) => providerAvailabilityApi.createRoomType(serviceId, payload),
+    onMutate: () => {
+      setFeedback(null);
+    },
+    onSuccess: (res) => {
+      if (res?.data) {
+        queryClient.setQueryData(roomTypesQueryKey, (old) => {
+          const prevList = Array.isArray(old?.data) ? old.data : [];
+          return {
+            ...(old || {}),
+            data: [...prevList, res.data],
+          };
+        });
+      }
       setNewRoom(createEmptyRoomType());
       setFeedback({ type: "success", message: "Đã thêm hạng phòng mới thành công." });
-      await loadAvailability();
-    } catch (err) {
+      invalidateAvailabilitySideEffects(true);
+    },
+    onError: (err) => {
       setFeedback({ type: "error", message: err?.message || "Không thể thêm hạng phòng." });
-    } finally {
-      setIsSaving(false);
-    }
+    },
+  });
+
+  const handleCreateRoomType = (e) => {
+    e.preventDefault();
+    if (!newRoom.name.trim() || !newRoom.base_price || createRoomTypeMutation.isPending) return;
+    createRoomTypeMutation.mutate({
+      name: newRoom.name.trim(),
+      rank: newRoom.rank,
+      description: newRoom.description?.trim() || null,
+      base_price: Number(newRoom.base_price),
+      total_rooms: Number(newRoom.total_rooms || 1),
+      inventory: Number(newRoom.inventory || newRoom.total_rooms || 1),
+      capacity_adults: Number(newRoom.capacity_adults || 2),
+      capacity_children: Number(newRoom.capacity_children || 0),
+      status: "active",
+    });
   };
 
-  const handleDeleteRoomType = async (roomTypeId) => {
-    setIsSaving(true);
-    setFeedback(null);
-    try {
-      await providerAvailabilityApi.deleteRoomType(serviceId, roomTypeId);
+  const deleteRoomTypeMutation = useMutation({
+    mutationFn: (roomTypeId) => providerAvailabilityApi.deleteRoomType(serviceId, roomTypeId),
+    onMutate: () => {
+      setFeedback(null);
+    },
+    onSuccess: (_, roomTypeId) => {
+      queryClient.setQueryData(roomTypesQueryKey, (old) => {
+        if (!old || !Array.isArray(old.data)) return old;
+        return {
+          ...old,
+          data: old.data.filter((room) => room.id !== roomTypeId),
+        };
+      });
       setFeedback({ type: "success", message: "Đã xóa hạng phòng." });
-      await loadAvailability();
-    } catch (err) {
+      invalidateAvailabilitySideEffects(true);
+    },
+    onError: (err) => {
       setFeedback({ type: "error", message: err?.message || "Không thể xóa hạng phòng." });
-    } finally {
-      setIsSaving(false);
-    }
+    },
+  });
+
+  const handleDeleteRoomType = (roomTypeId) => {
+    if (deleteRoomTypeMutation.isPending) return;
+    deleteRoomTypeMutation.mutate(roomTypeId);
   };
 
-  const isAccommodation = serviceInfo?.type === "hotel" || serviceInfo?.type === "homestay";
+  const isSaving =
+    saveAvailabilityMutation.isPending ||
+    createRoomTypeMutation.isPending ||
+    deleteRoomTypeMutation.isPending;
+
+  const displayFeedback =
+    feedback ||
+    (availabilityError
+      ? {
+          type: "error",
+          message: availabilityError?.message || "Không thể tải lịch phục vụ của dịch vụ.",
+        }
+      : null);
 
   return (
     <ProviderLayout>
@@ -286,20 +398,20 @@ export default function ServiceAvailabilityPage() {
         </div>
 
         {/* Feedback */}
-        {feedback && (
+        {displayFeedback && (
           <div
             className={`p-4 rounded-2xl flex items-center gap-2.5 text-sm font-medium ${
-              feedback.type === "success"
+              displayFeedback.type === "success"
                 ? "bg-status-success-bg text-status-success"
                 : "bg-status-danger-bg text-status-danger"
             }`}
           >
-            {feedback.type === "success" ? (
+            {displayFeedback.type === "success" ? (
               <CheckCircle2 className="w-4 h-4 shrink-0" />
             ) : (
               <AlertCircle className="w-4 h-4 shrink-0" />
             )}
-            <span>{feedback.message}</span>
+            <span>{displayFeedback.message}</span>
           </div>
         )}
 

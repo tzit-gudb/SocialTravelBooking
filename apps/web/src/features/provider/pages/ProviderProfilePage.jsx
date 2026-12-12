@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock } from "lucide-react";
 import ProviderLayout from "../layouts/ProviderLayout";
 import Typography from "../../../components/ui/Typography";
 import { useAuth } from "../../../hooks/useAuth";
+import { queryKeys } from "../../../lib/queryClient";
 import providerProfileService from "../services/providerProfileService";
 
 // Sub-components tuân thủ kiến trúc Component-Based Architecture
@@ -20,6 +22,7 @@ import ProviderSecurityForm from "../components/ProviderSecurityForm";
  */
 export default function ProviderProfilePage() {
   const { user, updateUser } = useAuth();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Tab điều hướng đồng bộ URL: 'profile' | 'wallet' | 'bank-accounts' | 'security'
@@ -27,19 +30,6 @@ export default function ProviderProfilePage() {
   const activeTab = ["profile", "wallet", "bank-accounts", "security"].includes(tabParam)
     ? tabParam
     : "profile";
-
-  useEffect(() => {
-    if (!searchParams.has("tab")) {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set("tab", "profile");
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [searchParams, setSearchParams]);
 
   const setActiveTab = (nextTab) => {
     setSearchParams((prev) => {
@@ -49,136 +39,241 @@ export default function ProviderProfilePage() {
     });
   };
 
-  // Loading states
-  const [isUpdatingProfile, setIsUpdatingProfile] = useState(false);
-  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
-  const [isActivatingWallet, setIsActivatingWallet] = useState(false);
-  const [isChangingPassword, setIsChangingPassword] = useState(false);
-
   // Feedback states
   const [profileFeedback, setProfileFeedback] = useState(null);
   const [avatarFeedback, setAvatarFeedback] = useState(null);
   const [walletFeedback, setWalletFeedback] = useState(null);
   const [securityFeedback, setSecurityFeedback] = useState(null);
 
-  // Đồng bộ thông tin hồ sơ và ví mới nhất từ backend khi mở trang
+  const userRef = useRef(user);
   useEffect(() => {
-    providerProfileService
-      .fetchProfile()
-      .then((res) => {
-        if (res?.data) {
-          const freshData = res.data;
-          updateUser({
-            ...user,
-            provider_profile: freshData,
-            wallet: freshData.wallet || user?.wallet,
-          });
-        }
-      })
-      .catch(() => {});
-  }, []);
+    userRef.current = user;
+  }, [user]);
+  const lastSyncedProfileRef = useRef(null);
+
+  // Đồng bộ hồ sơ & ví qua TanStack Query cache (không fetch lặp mỗi lần đổi trang)
+  const { data: profileResponse } = useQuery({
+    queryKey: queryKeys.providerProfile(),
+    queryFn: () => providerProfileService.fetchProfile(),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
+
+  useEffect(() => {
+    const freshData = profileResponse?.data;
+    if (!freshData || freshData === lastSyncedProfileRef.current) return;
+    lastSyncedProfileRef.current = freshData;
+    const latestUser = userRef.current || {};
+    updateUser({
+      ...latestUser,
+      provider_profile: {
+        ...(latestUser.provider_profile || {}),
+        ...freshData,
+      },
+      wallet: freshData.wallet || latestUser.wallet,
+    });
+  }, [profileResponse?.data, updateUser]);
+
+  const effectiveUser = useMemo(() => {
+    const freshData = profileResponse?.data;
+    if (!freshData) return user;
+    return {
+      ...(user || {}),
+      provider_profile: {
+        ...(user?.provider_profile || {}),
+        ...freshData,
+      },
+      wallet: freshData.wallet || user?.wallet,
+    };
+  }, [user, profileResponse?.data]);
 
   // 1. Cập nhật thông tin hồ sơ
-  const handleSaveProfile = async (formData) => {
-    setIsUpdatingProfile(true);
-    setProfileFeedback(null);
-    try {
-      const response = await providerProfileService.updateProfile(formData);
-      if (response?.user) {
-        updateUser(response.user);
-      } else if (response?.data) {
-        updateUser({
-          ...user,
-          provider_profile: {
-            ...(user?.provider_profile || {}),
+  const updateProfileMutation = useMutation({
+    mutationFn: (formData) => providerProfileService.updateProfile(formData),
+    onMutate: () => {
+      setProfileFeedback(null);
+    },
+    onSuccess: (response) => {
+      const latestUser = userRef.current || {};
+      const nextUser =
+        response?.user ||
+        (response?.data
+          ? {
+              ...latestUser,
+              provider_profile: {
+                ...(latestUser.provider_profile || {}),
+                ...response.data,
+              },
+            }
+          : null);
+
+      if (nextUser) {
+        updateUser(nextUser);
+      }
+
+      if (response?.data) {
+        queryClient.setQueryData(queryKeys.providerProfile(), (old) => ({
+          ...(old || {}),
+          success: true,
+          data: {
+            ...(old?.data || {}),
             ...response.data,
           },
-        });
+          user: nextUser || old?.user,
+        }));
       }
+
       setProfileFeedback({ type: "success", message: "Cập nhật hồ sơ đối tác thành công!" });
-    } catch (err) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerProfile() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+    },
+    onError: (err) => {
       setProfileFeedback({ type: "error", message: err.message || "Cập nhật hồ sơ thất bại." });
-    } finally {
-      setIsUpdatingProfile(false);
-    }
+    },
+  });
+
+  const handleSaveProfile = (formData) => {
+    if (updateProfileMutation.isPending) return;
+    updateProfileMutation.mutate(formData);
   };
 
   // 2. Tải ảnh đại diện mới
-  const handleUploadAvatar = async (file) => {
-    setIsUploadingAvatar(true);
-    setAvatarFeedback(null);
-    try {
-      const res = await providerProfileService.uploadAvatar(file);
-      if (res?.user) {
-        updateUser(res.user);
-      } else if (res?.data?.avatar_url) {
-        const avatarUrl = res.data.avatar_url;
-        updateUser({
-          ...user,
-          avatar_url: avatarUrl,
-          avatar: avatarUrl,
-          provider_profile: {
-            ...(user?.provider_profile || {}),
+  const uploadAvatarMutation = useMutation({
+    mutationFn: (file) => providerProfileService.uploadAvatar(file),
+    onMutate: () => {
+      setAvatarFeedback(null);
+    },
+    onSuccess: (res) => {
+      const latestUser = userRef.current || {};
+      const avatarUrl = res?.data?.avatar_url || res?.user?.avatar_url;
+      const nextUser =
+        res?.user ||
+        (avatarUrl
+          ? {
+              ...latestUser,
+              avatar_url: avatarUrl,
+              avatar: avatarUrl,
+              provider_profile: {
+                ...(latestUser.provider_profile || {}),
+                avatar_url: avatarUrl,
+              },
+            }
+          : null);
+
+      if (nextUser) {
+        updateUser(nextUser);
+      }
+
+      if (avatarUrl) {
+        queryClient.setQueryData(queryKeys.providerProfile(), (old) => ({
+          ...(old || {}),
+          data: {
+            ...(old?.data || {}),
             avatar_url: avatarUrl,
           },
-        });
+          user: nextUser || old?.user,
+        }));
       }
+
       setAvatarFeedback({ type: "success", message: "Cập nhật ảnh đại diện thành công!" });
-    } catch (err) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerProfile() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+    },
+    onError: (err) => {
       setAvatarFeedback({ type: "error", message: err.message || "Tải ảnh thất bại." });
-    } finally {
-      setIsUploadingAvatar(false);
-    }
+    },
+  });
+
+  const handleUploadAvatar = (file) => {
+    if (uploadAvatarMutation.isPending) return;
+    uploadAvatarMutation.mutate(file);
   };
 
   // 3. Kích hoạt Ví Travel Đối tác
-  const handleActivateWallet = async (walletData) => {
-    setIsActivatingWallet(true);
-    setWalletFeedback(null);
-    try {
-      const res = await providerProfileService.activateWallet(walletData);
-      if (res?.user) {
-        updateUser(res.user);
-      } else if (res?.data) {
-        const newWallet = {
-          ...(res.data.wallet || res.data),
-          is_activated: true,
-        };
-        updateUser({
-          ...user,
-          wallet: newWallet,
-        });
+  const activateWalletMutation = useMutation({
+    mutationFn: (walletData) => providerProfileService.activateWallet(walletData),
+    onMutate: () => {
+      setWalletFeedback(null);
+    },
+    onSuccess: (res) => {
+      const latestUser = userRef.current || {};
+      const newWallet = res?.data
+        ? {
+            ...(res.data.wallet || res.data),
+            is_activated: true,
+          }
+        : null;
+      const nextUser =
+        res?.user ||
+        (newWallet
+          ? {
+              ...latestUser,
+              wallet: newWallet,
+            }
+          : null);
+
+      if (nextUser) {
+        updateUser(nextUser);
       }
+
+      if (newWallet) {
+        queryClient.setQueryData(queryKeys.providerProfile(), (old) => ({
+          ...(old || {}),
+          data: {
+            ...(old?.data || {}),
+            wallet: newWallet,
+          },
+          user: nextUser || old?.user,
+        }));
+      }
+
       setWalletFeedback({
         type: "success",
         message: res?.message || "Kích hoạt Ví Travel thành công!",
       });
-    } catch (err) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerProfile() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerWallet() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+    },
+    onError: (err) => {
       setWalletFeedback({ type: "error", message: err.message || "Kích hoạt ví thất bại." });
-    } finally {
-      setIsActivatingWallet(false);
-    }
+    },
+  });
+
+  const handleActivateWallet = (walletData) => {
+    if (activateWalletMutation.isPending) return;
+    activateWalletMutation.mutate(walletData);
   };
 
   // 4. Đổi mật khẩu
-  const handleChangePassword = async (payload) => {
-    setIsChangingPassword(true);
-    setSecurityFeedback(null);
-    try {
-      const res = await providerProfileService.changePassword(payload);
+  const changePasswordMutation = useMutation({
+    mutationFn: (payload) => providerProfileService.changePassword(payload),
+    onMutate: () => {
+      setSecurityFeedback(null);
+    },
+    onSuccess: (res) => {
       setSecurityFeedback({ type: "success", message: res?.message || "Đổi mật khẩu thành công!" });
-    } catch (err) {
+    },
+    onError: (err) => {
       setSecurityFeedback({ type: "error", message: err.message || "Đổi mật khẩu thất bại." });
-    } finally {
-      setIsChangingPassword(false);
-    }
+    },
+  });
+
+  const handleChangePassword = (payload) => {
+    if (changePasswordMutation.isPending) return;
+    changePasswordMutation.mutate(payload);
   };
 
-  const kycStatus = user?.provider_profile?.status || "approved";
+  const kycStatus = effectiveUser?.provider_profile?.status || "approved";
   const isWalletActive = Boolean(
-    user?.wallet &&
-    user.wallet.is_activated !== false &&
-    (user.wallet.wallet_id || user.wallet.id || user.wallet.balance !== undefined),
+    effectiveUser?.wallet &&
+    effectiveUser.wallet.is_activated !== false &&
+    (effectiveUser.wallet.wallet_id ||
+      effectiveUser.wallet.id ||
+      effectiveUser.wallet.balance !== undefined),
   );
 
   return (
@@ -209,14 +304,17 @@ export default function ProviderProfilePage() {
       </div>
 
       {/* 2. Top Metric Cards (Trạng thái ví, Mã đối tác, Email) */}
-      <ProviderProfileMetrics user={user} onNavigateWalletTab={() => setActiveTab("wallet")} />
+      <ProviderProfileMetrics
+        user={effectiveUser}
+        onNavigateWalletTab={() => setActiveTab("wallet")}
+      />
 
       {/* 3. Main Body: Cột trái (Avatar) & Cột phải (Tabs nội dung) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-4 space-y-6">
           <ProviderAvatarUploader
-            user={user}
-            isUploading={isUploadingAvatar}
+            user={effectiveUser}
+            isUploading={uploadAvatarMutation.isPending}
             onUploadFile={handleUploadAvatar}
             feedback={avatarFeedback}
           />
@@ -299,8 +397,8 @@ export default function ProviderProfilePage() {
             <div className="p-6 sm:p-8">
               {activeTab === "profile" && (
                 <ProviderInfoForm
-                  user={user}
-                  isSubmitting={isUpdatingProfile}
+                  user={effectiveUser}
+                  isSubmitting={updateProfileMutation.isPending}
                   onSubmit={handleSaveProfile}
                   feedback={profileFeedback}
                 />
@@ -308,8 +406,8 @@ export default function ProviderProfilePage() {
 
               {activeTab === "wallet" && (
                 <ProviderWalletActivation
-                  user={user}
-                  isActivating={isActivatingWallet}
+                  user={effectiveUser}
+                  isActivating={activateWalletMutation.isPending}
                   onActivateWallet={handleActivateWallet}
                   feedback={walletFeedback}
                 />
@@ -319,7 +417,7 @@ export default function ProviderProfilePage() {
 
               {activeTab === "security" && (
                 <ProviderSecurityForm
-                  isSubmitting={isChangingPassword}
+                  isSubmitting={changePasswordMutation.isPending}
                   onSubmit={handleChangePassword}
                   feedback={securityFeedback}
                 />

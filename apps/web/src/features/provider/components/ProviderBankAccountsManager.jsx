@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Building2, CheckCircle2, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
+import { queryKeys } from "../../../lib/queryClient";
 import { VIETQR_BANKS } from "../models/vietqrBanks";
 import providerBankAccountApi from "../services/providerBankAccountApi";
 
@@ -17,28 +19,31 @@ const INITIAL_FORM = {
  * Quản lý danh sách Tài khoản ngân hàng nhận tiền của Nhà cung cấp dịch vụ.
  */
 export default function ProviderBankAccountsManager() {
-  const [accounts, setAccounts] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(INITIAL_FORM);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  const loadAccounts = useCallback(async () => {
-    try {
-      const res = await providerBankAccountApi.list();
-      setAccounts(Array.isArray(res?.data) ? res.data : []);
-    } catch (err) {
-      setFeedback({ type: "error", message: err?.message || "Không thể tải danh sách ngân hàng." });
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const {
+    data: accountsResponse,
+    isLoading,
+    error: accountsError,
+  } = useQuery({
+    queryKey: queryKeys.providerBankAccounts(),
+    queryFn: () => providerBankAccountApi.list(),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-  useEffect(() => {
-    loadAccounts();
-  }, [loadAccounts]);
+  const accounts = Array.isArray(accountsResponse?.data) ? accountsResponse.data : [];
+
+  const invalidateBankRelatedQueries = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.providerBankAccounts() });
+    queryClient.invalidateQueries({ queryKey: queryKeys.providerWallet() });
+    queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+    queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+  };
 
   const openAddForm = () => {
     setEditingId(null);
@@ -69,7 +74,51 @@ export default function ProviderBankAccountsManager() {
     }));
   };
 
-  const handleSubmit = async (e) => {
+  const saveAccountMutation = useMutation({
+    mutationFn: ({ id, payload }) =>
+      id ? providerBankAccountApi.update(id, payload) : providerBankAccountApi.create(payload),
+    onMutate: () => {
+      setFeedback(null);
+    },
+    onSuccess: (res, { id, payload }) => {
+      const saved = res?.data;
+      queryClient.setQueryData(queryKeys.providerBankAccounts(), (old) => {
+        const list = Array.isArray(old?.data) ? old.data : [];
+        const isDef = Boolean(saved?.is_default ?? payload.is_default);
+        const normalizedList = isDef ? list.map((item) => ({ ...item, is_default: false })) : list;
+
+        if (id) {
+          return {
+            ...(old || {}),
+            data: normalizedList.map((item) =>
+              item.id === id ? { ...item, ...payload, ...(saved || {}) } : item,
+            ),
+          };
+        }
+
+        const nextItem = saved || { id: Date.now(), ...payload };
+        return {
+          ...(old || {}),
+          data: [...normalizedList, nextItem],
+        };
+      });
+
+      setFeedback({
+        type: "success",
+        message: id
+          ? "Cập nhật tài khoản ngân hàng thành công!"
+          : "Thêm tài khoản ngân hàng thành công!",
+      });
+      setFormOpen(false);
+      setEditingId(null);
+      invalidateBankRelatedQueries();
+    },
+    onError: (err) => {
+      setFeedback({ type: "error", message: err?.message || "Lưu tài khoản ngân hàng thất bại." });
+    },
+  });
+
+  const handleSubmit = (e) => {
     e.preventDefault();
     setFeedback(null);
 
@@ -83,54 +132,78 @@ export default function ProviderBankAccountsManager() {
       return;
     }
 
-    setIsSubmitting(true);
-    try {
-      const payload = {
+    if (saveAccountMutation.isPending) return;
+
+    saveAccountMutation.mutate({
+      id: editingId,
+      payload: {
         bank_code: form.bank_code,
         bank_name: form.bank_name,
         account_number: cleanAcc,
         account_holder: cleanHolder,
         is_default: form.is_default,
-      };
-
-      if (editingId) {
-        await providerBankAccountApi.update(editingId, payload);
-        setFeedback({ type: "success", message: "Cập nhật tài khoản ngân hàng thành công!" });
-      } else {
-        await providerBankAccountApi.create(payload);
-        setFeedback({ type: "success", message: "Thêm tài khoản ngân hàng thành công!" });
-      }
-      setFormOpen(false);
-      setEditingId(null);
-      await loadAccounts();
-    } catch (err) {
-      setFeedback({ type: "error", message: err?.message || "Lưu tài khoản ngân hàng thất bại." });
-    } finally {
-      setIsSubmitting(false);
-    }
+      },
+    });
   };
 
-  const handleSetDefault = async (id) => {
-    setFeedback(null);
-    try {
-      await providerBankAccountApi.setDefault(id);
-      await loadAccounts();
+  const setDefaultMutation = useMutation({
+    mutationFn: (id) => providerBankAccountApi.setDefault(id),
+    onMutate: () => {
+      setFeedback(null);
+    },
+    onSuccess: (_, id) => {
+      queryClient.setQueryData(queryKeys.providerBankAccounts(), (old) => {
+        if (!old || !Array.isArray(old.data)) return old;
+        return {
+          ...old,
+          data: old.data.map((acc) => ({ ...acc, is_default: acc.id === id })),
+        };
+      });
       setFeedback({ type: "success", message: "Đã đặt làm tài khoản nhận tiền mặc định." });
-    } catch (err) {
+      invalidateBankRelatedQueries();
+    },
+    onError: (err) => {
       setFeedback({ type: "error", message: err?.message || "Không thể đặt tài khoản mặc định." });
-    }
+    },
+  });
+
+  const handleSetDefault = (id) => {
+    if (setDefaultMutation.isPending) return;
+    setDefaultMutation.mutate(id);
   };
 
-  const handleDelete = async (id) => {
-    setFeedback(null);
-    try {
-      await providerBankAccountApi.remove(id);
-      await loadAccounts();
+  const deleteAccountMutation = useMutation({
+    mutationFn: (id) => providerBankAccountApi.remove(id),
+    onMutate: () => {
+      setFeedback(null);
+    },
+    onSuccess: (_, id) => {
+      queryClient.setQueryData(queryKeys.providerBankAccounts(), (old) => {
+        if (!old || !Array.isArray(old.data)) return old;
+        return {
+          ...old,
+          data: old.data.filter((acc) => acc.id !== id),
+        };
+      });
       setFeedback({ type: "success", message: "Đã xóa tài khoản ngân hàng." });
-    } catch (err) {
+      invalidateBankRelatedQueries();
+    },
+    onError: (err) => {
       setFeedback({ type: "error", message: err?.message || "Không thể xóa tài khoản ngân hàng." });
-    }
+    },
+  });
+
+  const handleDelete = (id) => {
+    if (deleteAccountMutation.isPending) return;
+    deleteAccountMutation.mutate(id);
   };
+
+  const isSubmitting = saveAccountMutation.isPending;
+  const displayFeedback =
+    feedback ||
+    (accountsError
+      ? { type: "error", message: accountsError?.message || "Không thể tải danh sách ngân hàng." }
+      : null);
 
   return (
     <div className="space-y-5">
@@ -155,20 +228,20 @@ export default function ProviderBankAccountsManager() {
         </button>
       </div>
 
-      {feedback ? (
+      {displayFeedback ? (
         <div
           className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-center gap-2 ${
-            feedback.type === "success"
+            displayFeedback.type === "success"
               ? "bg-emerald-50 border-emerald-200 text-emerald-800"
               : "bg-rose-50 border-rose-200 text-rose-700"
           }`}
         >
-          {feedback.type === "success" ? (
+          {displayFeedback.type === "success" ? (
             <CheckCircle2 className="w-4 h-4 shrink-0" />
           ) : (
             <AlertCircle className="w-4 h-4 shrink-0" />
           )}
-          <span>{feedback.message}</span>
+          <span>{displayFeedback.message}</span>
         </div>
       ) : null}
 

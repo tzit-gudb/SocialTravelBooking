@@ -1,13 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Banknote, CheckCircle2, Search } from "lucide-react";
 import AdminLayout from "../layouts/AdminLayout";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import { formatCurrencyVnd } from "../../provider/models/serviceFormModel";
 import adminWithdrawalApi from "../services/adminWithdrawalApi";
 import AdminWithdrawalDetailModal from "../components/AdminWithdrawalDetailModal";
+
+const DEFAULT_COUNTS = {
+  all: 0,
+  pending: 0,
+  disputed: 0,
+  paid: 0,
+  completed: 0,
+  rejected: 0,
+};
 
 const STATUS_TABS = [
   { id: "all", label: "Tất cả" },
@@ -37,6 +48,7 @@ function formatDateTimeVi(iso) {
  * Trang Quản lý Chi trả & Đối soát Rút tiền cho Admin (/admin/withdrawals).
  */
 export default function AdminWithdrawalsPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "all";
   const [searchInput, setSearchInput, searchQuery] = useDebouncedUrlSearch(
@@ -44,101 +56,143 @@ export default function AdminWithdrawalsPage() {
     setSearchParams,
   );
 
-  const [withdrawals, setWithdrawals] = useState([]);
-  const [counts, setCounts] = useState({
-    all: 0,
-    pending: 0,
-    disputed: 0,
-    paid: 0,
-    completed: 0,
-    rejected: 0,
-  });
-  const [isLoading, setIsLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
   const [selected, setSelected] = useState(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const feedbackTimerRef = useRef(null);
 
-  const selectedIdRef = useRef(null);
   useEffect(() => {
-    selectedIdRef.current = selected?.id ?? null;
-  }, [selected?.id]);
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
 
-  const loadWithdrawals = useCallback(async () => {
-    try {
-      const res = await adminWithdrawalApi.listWithdrawals({
+  const showTimedFeedback = (type, message) => {
+    setFeedback({ type, message });
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => setFeedback(null), 5000);
+  };
+
+  const activeQueryKey = queryKeys.adminWithdrawals({
+    status: statusFilter,
+    q: searchQuery,
+  });
+
+  const {
+    data: withdrawalsResponse,
+    isLoading,
+    isFetching,
+    error: loadError,
+  } = useQuery({
+    queryKey: activeQueryKey,
+    queryFn: () =>
+      adminWithdrawalApi.listWithdrawals({
         status: statusFilter,
         q: searchQuery,
-      });
-      const list = Array.isArray(res?.data) ? res.data : [];
-      setWithdrawals(list);
-      if (res?.counts) setCounts(res.counts);
+      }),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-      if (selectedIdRef.current) {
-        const refreshed = list.find((w) => w.id === selectedIdRef.current);
-        if (refreshed) setSelected(refreshed);
-      }
-    } catch (err) {
-      setFeedback({ type: "error", message: err?.message || "Không thể tải danh sách rút tiền." });
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, searchQuery]);
+  const activeFeedback =
+    feedback ||
+    (loadError
+      ? {
+          type: "error",
+          message: loadError?.message || "Không thể tải danh sách rút tiền.",
+        }
+      : null);
 
-  useEffect(() => {
-    loadWithdrawals();
-  }, [loadWithdrawals]);
+  const withdrawals = Array.isArray(withdrawalsResponse?.data) ? withdrawalsResponse.data : [];
+  const counts = withdrawalsResponse?.counts || DEFAULT_COUNTS;
 
   // Đồng bộ Realtime ngay lập tức từ sự kiện của AdminLayout
   useEffect(() => {
     const handleRealtime = () => {
-      loadWithdrawals();
+      queryClient.invalidateQueries({ queryKey: ["admin", "withdrawals"] });
     };
     window.addEventListener("stb:withdrawal-updated", handleRealtime);
     return () => {
       window.removeEventListener("stb:withdrawal-updated", handleRealtime);
     };
-  }, [loadWithdrawals]);
+  }, [queryClient]);
+
+  const patchWithdrawalCache = (id, updated, fallbackNextStatus) => {
+    const nextStatus = updated?.status || fallbackNextStatus;
+    const matchesFilter = statusFilter === "all" || statusFilter === nextStatus;
+
+    queryClient.setQueryData(activeQueryKey, (prev) => {
+      if (!prev) return prev;
+      const prevList = Array.isArray(prev.data) ? prev.data : [];
+      const existing = prevList.find((w) => w.id === id);
+      const prevStatus = existing?.status;
+      const nextCounts = { ...(prev.counts || DEFAULT_COUNTS) };
+
+      if (prevStatus && prevStatus !== nextStatus) {
+        if (nextCounts[prevStatus] !== undefined) {
+          nextCounts[prevStatus] = Math.max(0, (nextCounts[prevStatus] || 0) - 1);
+        }
+        if (nextCounts[nextStatus] !== undefined) {
+          nextCounts[nextStatus] = (nextCounts[nextStatus] || 0) + 1;
+        }
+      }
+
+      return {
+        ...prev,
+        counts: nextCounts,
+        data: matchesFilter
+          ? prevList.map((w) => (w.id === id ? updated || { ...w, status: nextStatus } : w))
+          : prevList.filter((w) => w.id !== id),
+      };
+    });
+  };
+
+  const invalidateRelated = () => {
+    queryClient.invalidateQueries({ queryKey: ["admin", "withdrawals"] });
+    queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
+    queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+  };
+
+  const confirmPaidMutation = useMutation({
+    mutationFn: ({ id, payoutRef }) => adminWithdrawalApi.confirmPaid(id, payoutRef),
+    onSuccess: (res, variables) => {
+      const updated = res?.data || null;
+      setSelected(updated);
+      showTimedFeedback("success", res?.message || "Đã xác nhận chi trả thành công!");
+      patchWithdrawalCache(variables.id, updated, "paid");
+      invalidateRelated();
+    },
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: ({ id, reason }) => adminWithdrawalApi.reject(id, reason),
+    onSuccess: (res, variables) => {
+      const updated = res?.data || null;
+      setSelected(null);
+      showTimedFeedback("success", res?.message || "Đã từ chối yêu cầu rút tiền.");
+      patchWithdrawalCache(variables.id, updated, "rejected");
+      invalidateRelated();
+    },
+  });
+
+  const isSubmitting = confirmPaidMutation.isPending || rejectMutation.isPending;
 
   const handleStatusChange = (nextStatus) => {
-    setIsLoading(true);
+    if (nextStatus === statusFilter) return;
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      next.set("status", nextStatus);
+      if (nextStatus === "all") next.delete("status");
+      else next.set("status", nextStatus);
       return next;
     });
   };
 
-  const handleConfirmPaid = async (id, payoutRef) => {
-    setIsSubmitting(true);
-    try {
-      const res = await adminWithdrawalApi.confirmPaid(id, payoutRef);
-      setSelected(res?.data || null);
-      setFeedback({
-        type: "success",
-        message: res?.message || "Đã xác nhận chi trả thành công!",
-      });
-      setTimeout(() => setFeedback(null), 5000);
-      await loadWithdrawals();
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+  const handleConfirmPaid = (id, payoutRef) => confirmPaidMutation.mutateAsync({ id, payoutRef });
 
-  const handleReject = async (id, reason) => {
-    setIsSubmitting(true);
-    try {
-      const res = await adminWithdrawalApi.reject(id, reason);
-      setSelected(null);
-      setFeedback({
-        type: "success",
-        message: res?.message || "Đã từ chối yêu cầu rút tiền.",
-      });
-      setTimeout(() => setFeedback(null), 5000);
-      await loadWithdrawals();
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+  const handleReject = (id, reason) => rejectMutation.mutateAsync({ id, reason });
+
+  const activeSelected = selected
+    ? withdrawals.find((w) => w.id === selected.id) || selected
+    : null;
 
   return (
     <AdminLayout>
@@ -156,20 +210,20 @@ export default function AdminWithdrawalsPage() {
           </Typography>
         </div>
 
-        {feedback ? (
+        {activeFeedback ? (
           <div
             className={`p-3.5 rounded-xl border text-sm font-medium flex items-center gap-2 ${
-              feedback.type === "success"
+              activeFeedback.type === "success"
                 ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                 : "bg-rose-50 border-rose-200 text-rose-700"
             }`}
           >
-            {feedback.type === "success" ? (
+            {activeFeedback.type === "success" ? (
               <CheckCircle2 className="w-4 h-4 shrink-0" />
             ) : (
               <AlertCircle className="w-4 h-4 shrink-0" />
             )}
-            <span>{feedback.message}</span>
+            <span>{activeFeedback.message}</span>
           </div>
         ) : null}
 
@@ -229,7 +283,11 @@ export default function AdminWithdrawalsPage() {
                   <th className="py-3 px-4 sm:px-6 text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border-subtle text-sm">
+              <tbody
+                className={`divide-y divide-border-subtle text-sm transition-opacity ${
+                  isFetching && !isLoading ? "opacity-60" : "opacity-100"
+                }`}
+              >
                 {isLoading ? (
                   Array.from({ length: 4 }).map((_, i) => (
                     <tr key={i}>
@@ -334,9 +392,9 @@ export default function AdminWithdrawalsPage() {
         </div>
       </div>
 
-      {selected ? (
+      {activeSelected ? (
         <AdminWithdrawalDetailModal
-          withdrawal={selected}
+          withdrawal={activeSelected}
           isSubmitting={isSubmitting}
           onClose={() => setSelected(null)}
           onConfirmPaid={handleConfirmPaid}

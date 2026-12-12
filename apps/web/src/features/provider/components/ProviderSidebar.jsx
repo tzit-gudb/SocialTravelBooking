@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   LayoutDashboard,
   Compass,
@@ -16,10 +17,9 @@ import {
 } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import { useAuth } from "../../../hooks/useAuth";
+import { queryKeys } from "../../../lib/queryClient";
+import providerDashboardApi from "../services/providerDashboardApi";
 
-/**
- * Danh mục điều hướng chuẩn cho toàn bộ phân hệ Nhà cung cấp dịch vụ (Provider)
- */
 const PROVIDER_NAV_LINKS = [
   {
     id: "dashboard",
@@ -32,20 +32,24 @@ const PROVIDER_NAV_LINKS = [
     label: "Quản lý dịch vụ",
     path: "/provider/services",
     icon: Compass,
-    badge: "6",
+    badgeKey: "total_services",
+    badgeTone: "neutral",
   },
   {
     id: "campaigns",
     label: "Chương trình khuyến mãi",
     path: "/provider/campaigns",
     icon: Sparkles,
+    badgeKey: "open_campaigns",
+    badgeTone: "orange",
   },
   {
     id: "bookings",
     label: "Đơn đặt chỗ của khách",
     path: "/provider/bookings",
     icon: CalendarCheck,
-    badge: "12",
+    badgeKey: "actionable_bookings",
+    badgeTone: "amber",
   },
   {
     id: "qr-checkin",
@@ -58,12 +62,16 @@ const PROVIDER_NAV_LINKS = [
     label: "Ví doanh thu & Quyết toán",
     path: "/provider/wallet",
     icon: Wallet,
+    badgeKey: "paid_withdrawals",
+    badgeTone: "emerald",
   },
   {
     id: "reviews",
     label: "Đánh giá từ du khách",
     path: "/provider/reviews",
     icon: MessageSquare,
+    badgeKey: "unreplied_reviews",
+    badgeTone: "amber",
   },
   {
     id: "profile",
@@ -73,26 +81,25 @@ const PROVIDER_NAV_LINKS = [
   },
 ];
 
-/**
- * Component Thanh điều hướng bên trái (Sidebar) dùng chung cho toàn bộ phân hệ Provider:
- * - Tự động nhận diện và kích hoạt trạng thái Active theo URL pathname
- * - Hiển thị tên thương mại của Cơ sở du lịch và huy hiệu xác minh
- * - Hỗ trợ Responsive Drawer trên thiết bị di động / tablet
- * - Tích hợp thông tin tài khoản đối tác và nút Đăng xuất an toàn
- */
-export default function ProviderSidebar({
-  activeTab,
-  onSelectTab,
-  bookingBadge = "12",
-  serviceBadge = "6",
-}) {
+export default function ProviderSidebar({ activeTab, onSelectTab }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
-
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // Đóng mobile drawer khi thay đổi đường dẫn URL
+  const isApprovedProvider = user?.provider_profile?.status === "approved";
+
+  // Nạp toàn bộ số lượng badge thật từ backend & đồng bộ tức thời qua Reverb trong ProviderLayout
+  const { data: badges = {} } = useQuery({
+    queryKey: queryKeys.providerBadges(),
+    queryFn: async () => {
+      const res = await providerDashboardApi.getBadges();
+      return res?.data || {};
+    },
+    enabled: Boolean(user?.provider_profile?.id && isApprovedProvider),
+    staleTime: 30 * 1000,
+  });
+
   useEffect(() => {
     setIsMobileMenuOpen(false);
   }, [location.pathname]);
@@ -109,7 +116,6 @@ export default function ProviderSidebar({
 
   const isLinkActive = (item) => {
     const current = location.pathname;
-    // Hỗ trợ cả trường hợp dùng tab nội bộ (activeTab) hoặc route thực tế
     if (activeTab) {
       if (item.id === "dashboard" && activeTab === "overview") return true;
       if (item.id === activeTab) return true;
@@ -120,6 +126,21 @@ export default function ProviderSidebar({
       );
     }
     return current.startsWith(item.path);
+  };
+
+  const resolveBadgeClasses = (item, active) => {
+    if (item.badgeTone === "amber") {
+      return active ? "bg-amber-500 text-white" : "bg-amber-100 text-amber-800";
+    }
+    if (item.badgeTone === "orange") {
+      return active ? "bg-orange-500 text-white" : "bg-orange-100 text-orange-700";
+    }
+    if (item.badgeTone === "emerald") {
+      return active ? "bg-emerald-600 text-white" : "bg-emerald-100 text-emerald-700";
+    }
+    return active
+      ? "bg-brand-primary text-white"
+      : "bg-surface-elevated border border-border-subtle text-ink-primary";
   };
 
   const renderNavContent = () => (
@@ -148,7 +169,6 @@ export default function ProviderSidebar({
             </div>
           </Link>
 
-          {/* Nút đóng drawer trên mobile */}
           <button
             type="button"
             onClick={() => setIsMobileMenuOpen(false)}
@@ -168,24 +188,15 @@ export default function ProviderSidebar({
           {PROVIDER_NAV_LINKS.map((item) => {
             const Icon = item.icon;
             const active = isLinkActive(item);
-
-            let dynamicBadge = item.badge;
-            if (item.id === "bookings" && bookingBadge !== undefined) {
-              dynamicBadge = bookingBadge;
-            } else if (item.id === "services" && serviceBadge !== undefined) {
-              dynamicBadge = serviceBadge;
-            }
+            const badgeCount = item.badgeKey ? Number(badges?.[item.badgeKey] ?? 0) : 0;
 
             return (
-              <button
+              <Link
                 key={item.id}
-                type="button"
+                to={item.path}
                 onClick={() => {
                   if (onSelectTab) {
                     onSelectTab(item.id === "dashboard" ? "overview" : item.id);
-                  }
-                  if (item.path) {
-                    navigate(item.path);
                   }
                 }}
                 className={`w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between text-sm transition-all cursor-pointer text-left ${
@@ -194,28 +205,23 @@ export default function ProviderSidebar({
                     : "text-ink-body hover:bg-slate-100/80 hover:text-ink-primary font-medium"
                 }`}
               >
-                <span className="flex items-center gap-3">
+                <span className="flex items-center gap-3 min-w-0">
                   <Icon
                     className={`w-4 h-4 shrink-0 transition-colors ${
                       active ? "text-brand-primary" : "text-ink-subtle"
                     }`}
                   />
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
 
-                {/* Badge số lượng thông báo */}
-                {Boolean(dynamicBadge && Number(dynamicBadge) > 0) && (
+                {badgeCount > 0 && (
                   <span
-                    className={`px-2 py-0.5 rounded-full text-xs font-bold transition-colors ${
-                      active
-                        ? "bg-brand-primary text-white"
-                        : "bg-surface-elevated border border-border-subtle text-ink-primary"
-                    }`}
+                    className={`px-2 py-0.5 rounded-full text-xs font-bold tabular-nums transition-colors shrink-0 ${resolveBadgeClasses(item, active)}`}
                   >
-                    {dynamicBadge}
+                    {badgeCount > 99 ? "99+" : badgeCount}
                   </span>
                 )}
-              </button>
+              </Link>
             );
           })}
         </nav>
@@ -240,7 +246,7 @@ export default function ProviderSidebar({
               {businessName}
             </Typography>
             <Typography variant="caption" className="text-xs text-ink-subtle truncate block">
-              {user?.email || "partner@socialtravel.vn"}
+              {user?.email || "partner@socialtravelbooking.id.vn"}
             </Typography>
           </div>
         </div>
@@ -259,7 +265,6 @@ export default function ProviderSidebar({
 
   return (
     <>
-      {/* Nút Hamburger bật Sidebar trên Mobile */}
       <div className="lg:hidden w-full bg-surface-elevated border-b border-border-subtle px-4 py-3 flex items-center justify-between sticky top-0 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-7 h-7 rounded-lg bg-brand-primary text-white flex items-center justify-center shrink-0">
@@ -280,7 +285,6 @@ export default function ProviderSidebar({
         </button>
       </div>
 
-      {/* Drawer Overlay Mobile */}
       {isMobileMenuOpen && (
         <div
           onClick={() => setIsMobileMenuOpen(false)}
@@ -288,7 +292,6 @@ export default function ProviderSidebar({
         />
       )}
 
-      {/* Sidebar Mobile Drawer */}
       <aside
         className={`fixed top-0 bottom-0 left-0 z-50 w-72 bg-surface-elevated border-r border-border-subtle transition-transform duration-300 lg:hidden ${
           isMobileMenuOpen ? "translate-x-0" : "-translate-x-full"
@@ -297,7 +300,6 @@ export default function ProviderSidebar({
         {renderNavContent()}
       </aside>
 
-      {/* Sidebar Cố định trên Desktop */}
       <aside className="hidden lg:flex w-64 bg-surface-elevated border-r border-border-subtle flex-col shrink-0 min-h-screen sticky top-0 h-screen">
         {renderNavContent()}
       </aside>

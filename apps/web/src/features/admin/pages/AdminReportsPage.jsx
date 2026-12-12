@@ -1,17 +1,27 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import AdminReportsTable from "../components/AdminReportsTable";
 import ReportDetailModal from "../components/ReportDetailModal";
 import adminReportApi from "../services/adminReportApi";
+
+const DEFAULT_COUNTS = {
+  all: 0,
+  pending: 0,
+  resolved_hidden: 0,
+  dismissed: 0,
+};
 
 /**
  * Screen Orchestrator: Trang Kiểm duyệt Nội dung & Báo cáo Cộng đồng (Route: /admin/reports)
  */
 export default function AdminReportsPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "pending";
   const typeFilter = searchParams.get("type") || "all";
@@ -20,35 +30,28 @@ export default function AdminReportsPage() {
     setSearchParams,
   );
 
-  const [reports, setReports] = useState([]);
-  const [counts, setCounts] = useState({
-    all: 0,
-    pending: 0,
-    resolved_hidden: 0,
-    dismissed: 0,
-  });
-
-  const [isLoading, setIsLoading] = useState(true);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [toast, setToast] = useState(null);
+  const [dismissedError, setDismissedError] = useState(null);
   const [detailReport, setDetailReport] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = (type, message) => {
+    setToast({ type, message });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+  };
 
   useEffect(() => {
-    if (!searchParams.has("status") || !searchParams.has("type")) {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (!next.has("status")) next.set("status", "pending");
-          if (!next.has("type")) next.set("type", "all");
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [searchParams, setSearchParams]);
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const updateParam = (key, value) => {
+    if ((key === "status" && value === statusFilter) || (key === "type" && value === typeFilter)) {
+      return;
+    }
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set(key, value);
@@ -56,31 +59,93 @@ export default function AdminReportsPage() {
     });
   };
 
-  const showToast = (type, message) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
-  };
+  const activeQueryKey = queryKeys.adminReports({
+    status: statusFilter,
+    type: typeFilter,
+    q: searchQuery,
+  });
 
-  const loadReports = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await adminReportApi.listReports({
+  const {
+    data: reportsResponse,
+    isLoading,
+    isFetching,
+    error: loadError,
+  } = useQuery({
+    queryKey: activeQueryKey,
+    queryFn: () =>
+      adminReportApi.listReports({
         status: statusFilter,
         type: typeFilter,
         q: searchQuery,
-      });
-      setReports(res?.data || []);
-      if (res?.counts) setCounts(res.counts);
-    } catch (err) {
-      showToast("error", err?.message || "Không thể tải danh sách báo cáo cộng đồng.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, typeFilter, searchQuery]);
+      }),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-  useEffect(() => {
-    loadReports();
-  }, [loadReports]);
+  const activeToast =
+    toast ||
+    (loadError && loadError !== dismissedError
+      ? {
+          type: "error",
+          message: loadError?.message || "Không thể tải danh sách báo cáo cộng đồng.",
+        }
+      : null);
+
+  const reports = reportsResponse?.data || [];
+  const counts = reportsResponse?.counts || DEFAULT_COUNTS;
+
+  const resolveMutation = useMutation({
+    mutationFn: ({ reportId, action, resolutionNote }) =>
+      adminReportApi.resolveReport(reportId, {
+        action,
+        resolution_note: resolutionNote?.trim() || null,
+      }),
+    onSuccess: (res, variables) => {
+      showToast("success", res?.message || "Đã xử lý báo cáo vi phạm.");
+      setDetailReport(null);
+
+      const updated = res?.data;
+      const nextStatus =
+        updated?.status || (variables.action === "hide" ? "resolved_hidden" : "dismissed");
+      const matchesFilter = statusFilter === "all" || statusFilter === nextStatus;
+
+      queryClient.setQueryData(activeQueryKey, (prev) => {
+        if (!prev) return prev;
+        const prevList = Array.isArray(prev.data) ? prev.data : [];
+        const existing = prevList.find((r) => r.id === variables.reportId);
+        const prevStatus = existing?.status || "pending";
+        const nextCounts = { ...(prev.counts || DEFAULT_COUNTS) };
+
+        if (prevStatus !== nextStatus) {
+          if (nextCounts[prevStatus] !== undefined) {
+            nextCounts[prevStatus] = Math.max(0, (nextCounts[prevStatus] || 0) - 1);
+          }
+          if (nextCounts[nextStatus] !== undefined) {
+            nextCounts[nextStatus] = (nextCounts[nextStatus] || 0) + 1;
+          }
+        }
+
+        return {
+          ...prev,
+          counts: nextCounts,
+          data: matchesFilter
+            ? prevList.map((r) =>
+                r.id === variables.reportId ? updated || { ...r, status: nextStatus } : r,
+              )
+            : prevList.filter((r) => r.id !== variables.reportId),
+        };
+      });
+
+      queryClient.invalidateQueries({ queryKey: ["admin", "reports"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
+      queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+    },
+    onError: (err) => {
+      showToast("error", err?.message || "Không thể xử lý báo cáo.");
+    },
+  });
+
+  const isSubmitting = resolveMutation.isPending;
 
   const handleViewDetail = async (reportSummary) => {
     setDetailReport(reportSummary);
@@ -95,21 +160,8 @@ export default function AdminReportsPage() {
     }
   };
 
-  const handleResolve = async (reportId, action, resolutionNote) => {
-    setIsSubmitting(true);
-    try {
-      const res = await adminReportApi.resolveReport(reportId, {
-        action,
-        resolution_note: resolutionNote?.trim() || null,
-      });
-      showToast("success", res?.message || "Đã xử lý báo cáo vi phạm.");
-      setDetailReport(null);
-      await loadReports();
-    } catch (err) {
-      showToast("error", err?.message || "Không thể xử lý báo cáo.");
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleResolve = (reportId, action, resolutionNote) => {
+    resolveMutation.mutate({ reportId, action, resolutionNote });
   };
 
   const pendingCount = counts?.pending || 0;
@@ -117,10 +169,13 @@ export default function AdminReportsPage() {
   return (
     <AdminLayout>
       <FloatingToast
-        open={Boolean(toast)}
-        tone={toast?.type === "error" ? "error" : "success"}
-        message={toast?.message || ""}
-        onClose={() => setToast(null)}
+        open={Boolean(activeToast)}
+        tone={activeToast?.type === "error" ? "error" : "success"}
+        message={activeToast?.message || ""}
+        onClose={() => {
+          if (toast) setToast(null);
+          else if (loadError) setDismissedError(loadError);
+        }}
       />
 
       <div className="space-y-6">
@@ -142,18 +197,22 @@ export default function AdminReportsPage() {
           )}
         </div>
 
-        <AdminReportsTable
-          reports={reports}
-          isLoading={isLoading}
-          statusFilter={statusFilter}
-          onStatusFilterChange={(val) => updateParam("status", val || "pending")}
-          typeFilter={typeFilter}
-          onTypeFilterChange={(val) => updateParam("type", val || "all")}
-          searchQuery={searchInput}
-          onSearchChange={setSearchInput}
-          counts={counts}
-          onViewDetail={handleViewDetail}
-        />
+        <div
+          className={`transition-opacity ${isFetching && !isLoading ? "opacity-75" : "opacity-100"}`}
+        >
+          <AdminReportsTable
+            reports={reports}
+            isLoading={isLoading}
+            statusFilter={statusFilter}
+            onStatusFilterChange={(val) => updateParam("status", val || "pending")}
+            typeFilter={typeFilter}
+            onTypeFilterChange={(val) => updateParam("type", val || "all")}
+            searchQuery={searchInput}
+            onSearchChange={setSearchInput}
+            counts={counts}
+            onViewDetail={handleViewDetail}
+          />
+        </div>
       </div>
 
       <ReportDetailModal

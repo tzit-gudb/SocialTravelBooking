@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarRange, Plus, RotateCcw, Search, Sparkles } from "lucide-react";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import adminCampaignApi from "../services/adminCampaignApi";
 import CampaignFormModal from "../components/CampaignFormModal";
 
@@ -43,6 +45,7 @@ function formatDiscount(c) {
 }
 
 export default function AdminCampaignsPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "all";
   const [searchInput, setSearchInput, searchQuery] = useDebouncedUrlSearch(
@@ -50,34 +53,127 @@ export default function AdminCampaignsPage() {
     setSearchParams,
   );
 
-  const [campaigns, setCampaigns] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [toast, setToast] = useState(null);
+  const [dismissedError, setDismissedError] = useState(null);
   const [modalState, setModalState] = useState(null); // { mode: 'create'|'edit'|'reopen', campaign }
+  const toastTimerRef = useRef(null);
 
   const showToast = (type, message) => {
     setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
   };
 
-  const loadCampaigns = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await adminCampaignApi.list({ status: statusFilter, q: searchQuery });
-      setCampaigns(res?.data || []);
-    } catch (err) {
-      showToast("error", err?.message || "Không thể tải danh sách chương trình khuyến mãi.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [statusFilter, searchQuery]);
-
   useEffect(() => {
-    loadCampaigns();
-  }, [loadCampaigns]);
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const activeQueryKey = queryKeys.adminCampaigns({ status: statusFilter, q: searchQuery });
+
+  const {
+    data: campaignsResponse,
+    isLoading,
+    isFetching,
+    error: loadError,
+  } = useQuery({
+    queryKey: activeQueryKey,
+    queryFn: () => adminCampaignApi.list({ status: statusFilter, q: searchQuery }),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
+
+  const activeToast =
+    toast ||
+    (loadError && loadError !== dismissedError
+      ? {
+          type: "error",
+          message: loadError?.message || "Không thể tải danh sách chương trình khuyến mãi.",
+        }
+      : null);
+
+  const campaigns = campaignsResponse?.data || [];
+
+  const invalidateRelated = () => {
+    queryClient.invalidateQueries({ queryKey: ["admin", "campaigns"] });
+    queryClient.invalidateQueries({ queryKey: queryKeys.adminBadges() });
+    queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: ({ mode, id, payload }) => {
+      if (mode === "reopen" && id) {
+        return adminCampaignApi.reopen(id, payload);
+      }
+      if (id) {
+        return adminCampaignApi.update(id, payload);
+      }
+      return adminCampaignApi.create(payload);
+    },
+    onSuccess: (res, variables) => {
+      showToast("success", res?.message || "Đã lưu chương trình khuyến mãi.");
+      setModalState(null);
+
+      if (res?.data) {
+        const saved = res.data;
+        const matchesFilter = statusFilter === "all" || saved.status === statusFilter;
+
+        queryClient.setQueryData(activeQueryKey, (prev) => {
+          if (!prev) return prev;
+          const prevList = Array.isArray(prev.data) ? prev.data : [];
+          if (variables.id) {
+            if (matchesFilter) {
+              const exists = prevList.some((item) => item.id === variables.id);
+              return {
+                ...prev,
+                data: exists
+                  ? prevList.map((item) => (item.id === variables.id ? saved : item))
+                  : [saved, ...prevList],
+              };
+            }
+            return {
+              ...prev,
+              data: prevList.filter((item) => item.id !== variables.id),
+            };
+          }
+          if (matchesFilter) {
+            return {
+              ...prev,
+              data: [saved, ...prevList.filter((item) => item.id !== saved.id)],
+            };
+          }
+          return prev;
+        });
+      }
+
+      invalidateRelated();
+    },
+    onError: (err) => {
+      showToast("error", err?.message || "Không thể lưu chương trình khuyến mãi.");
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id) => adminCampaignApi.remove(id),
+    onSuccess: (res, id) => {
+      showToast("success", res?.message || "Đã xóa chương trình khuyến mãi.");
+      queryClient.setQueryData(activeQueryKey, (prev) => {
+        if (!prev) return prev;
+        const prevList = Array.isArray(prev.data) ? prev.data : [];
+        return { ...prev, data: prevList.filter((item) => item.id !== id) };
+      });
+      invalidateRelated();
+    },
+    onError: (err) => {
+      showToast("error", err?.message || "Không thể xóa chiến dịch này.");
+    },
+  });
+
+  const isSubmitting = saveMutation.isPending;
 
   const handleStatusChange = (nextStatus) => {
+    if (nextStatus === statusFilter) return;
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       if (nextStatus === "all") next.delete("status");
@@ -86,45 +182,25 @@ export default function AdminCampaignsPage() {
     });
   };
 
-  const handleSave = async (payload, id) => {
-    setIsSubmitting(true);
-    try {
-      let res;
-      if (modalState?.mode === "reopen" && id) {
-        res = await adminCampaignApi.reopen(id, payload);
-      } else if (id) {
-        res = await adminCampaignApi.update(id, payload);
-      } else {
-        res = await adminCampaignApi.create(payload);
-      }
-      showToast("success", res?.message || "Đã lưu chương trình khuyến mãi.");
-      setModalState(null);
-      await loadCampaigns();
-    } catch (err) {
-      showToast("error", err?.message || "Không thể lưu chương trình khuyến mãi.");
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleSave = (payload, id) => {
+    saveMutation.mutate({ mode: modalState?.mode || "create", id, payload });
   };
 
-  const handleDelete = async (campaign) => {
+  const handleDelete = (campaign) => {
     if (!window.confirm(`Bạn có chắc chắn muốn xóa chiến dịch "${campaign.name}"?`)) return;
-    try {
-      const res = await adminCampaignApi.remove(campaign.id);
-      showToast("success", res?.message || "Đã xóa chương trình khuyến mãi.");
-      await loadCampaigns();
-    } catch (err) {
-      showToast("error", err?.message || "Không thể xóa chiến dịch này.");
-    }
+    deleteMutation.mutate(campaign.id);
   };
 
   return (
     <AdminLayout>
       <FloatingToast
-        open={Boolean(toast)}
-        tone={toast?.type === "error" ? "error" : "success"}
-        message={toast?.message || ""}
-        onClose={() => setToast(null)}
+        open={Boolean(activeToast)}
+        tone={activeToast?.type === "error" ? "error" : "success"}
+        message={activeToast?.message || ""}
+        onClose={() => {
+          if (toast) setToast(null);
+          else if (loadError) setDismissedError(loadError);
+        }}
       />
 
       <div className="space-y-6">
@@ -194,7 +270,11 @@ export default function AdminCampaignsPage() {
                   <th className="py-3 px-4 sm:px-6 text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border-subtle text-sm">
+              <tbody
+                className={`divide-y divide-border-subtle text-sm transition-opacity ${
+                  isFetching && !isLoading ? "opacity-60" : "opacity-100"
+                }`}
+              >
                 {isLoading ? (
                   Array.from({ length: 4 }).map((_, i) => (
                     <tr key={i}>

@@ -1,6 +1,10 @@
 import apiClient from "../../../lib/apiClient";
 
 const adminDashboardApi = {
+  async getBadges() {
+    return apiClient.get("/admin/badges");
+  },
+
   async getOverview(params = {}) {
     const query = new URLSearchParams();
     if (params.period) query.set("period", params.period);

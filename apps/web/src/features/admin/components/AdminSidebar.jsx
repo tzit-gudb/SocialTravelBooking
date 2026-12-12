@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   LayoutDashboard,
   Building2,
@@ -17,9 +18,8 @@ import {
 } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import { useAuth } from "../../../hooks/useAuth";
-import adminKycService from "../services/adminKycService";
-import adminReportApi from "../services/adminReportApi";
-import adminWithdrawalApi from "../services/adminWithdrawalApi";
+import { queryKeys } from "../../../lib/queryClient";
+import adminDashboardApi from "../services/adminDashboardApi";
 
 /**
  * Danh mục điều hướng chuẩn cho toàn bộ phân hệ Quản trị viên
@@ -36,13 +36,16 @@ const ADMIN_NAV_LINKS = [
     label: "Kiểm duyệt Nhà cung cấp",
     path: "/admin/providers",
     icon: Building2,
-    hasKycBadge: true,
+    badgeKey: "pending_kyc",
+    badgeTone: "amber",
   },
   {
     id: "services",
     label: "Kiểm duyệt Dịch vụ",
     path: "/admin/services",
     icon: Compass,
+    badgeKey: "pending_services",
+    badgeTone: "amber",
   },
   {
     id: "users",
@@ -55,13 +58,16 @@ const ADMIN_NAV_LINKS = [
     label: "Đơn đặt chỗ & Đối soát",
     path: "/admin/bookings",
     icon: ReceiptText,
+    badgeKey: "actionable_bookings",
+    badgeTone: "sky",
   },
   {
     id: "withdrawals",
     label: "Chi trả & Rút tiền",
     path: "/admin/withdrawals",
     icon: Banknote,
-    hasWithdrawalBadge: true,
+    badgeKey: "pending_withdrawals",
+    badgeTone: "amber",
   },
   {
     id: "coupons",
@@ -80,7 +86,8 @@ const ADMIN_NAV_LINKS = [
     label: "Báo cáo cộng đồng",
     path: "/admin/reports",
     icon: ShieldAlert,
-    hasReportBadge: true,
+    badgeKey: "pending_reports",
+    badgeTone: "rose",
   },
   {
     id: "settings",
@@ -90,117 +97,22 @@ const ADMIN_NAV_LINKS = [
   },
 ];
 
-/**
- * Component Thanh điều hướng bên trái (Sidebar) dùng chung cho toàn bộ phân hệ Admin:
- * - Tự động đánh dấu active theo đường dẫn URL hiện tại
- * - Hiển thị badge số lượng hồ sơ KYC chờ duyệt theo thời gian thực
- * - Hỗ trợ Responsive Drawer trên thiết bị di động
- * - Tích hợp thông tin tài khoản Admin và nút Đăng xuất an toàn
- */
 export default function AdminSidebar({ pendingCount: customPendingCount }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
-
-  const [pendingCount, setPendingCount] = useState(customPendingCount ?? 0);
-  const [pendingReportsCount, setPendingReportsCount] = useState(0);
-  const [pendingWithdrawalsCount, setPendingWithdrawalsCount] = useState(0);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // Nạp số lượng yêu cầu rút tiền chờ chi trả / khiếu nại và đồng bộ Realtime
-  useEffect(() => {
-    let isMounted = true;
-    adminWithdrawalApi
-      .listWithdrawals({ per_page: 1 })
-      .then((res) => {
-        if (!isMounted) return;
-        if (res?.counts?.actionable !== undefined) {
-          setPendingWithdrawalsCount(res.counts.actionable);
-        }
-      })
-      .catch(() => {});
+  // Nạp toàn bộ số lượng badge trong 1 truy vấn duy nhất có cache & tự đồng bộ Realtime qua AdminLayout
+  const { data: badges = {} } = useQuery({
+    queryKey: queryKeys.adminBadges(),
+    queryFn: async () => {
+      const res = await adminDashboardApi.getBadges();
+      return res?.data || {};
+    },
+    staleTime: 30 * 1000,
+  });
 
-    const handleRealtimeWithdrawal = (e) => {
-      const actionable = e?.detail?.actionable_count;
-      if (actionable !== undefined && actionable !== null) {
-        setPendingWithdrawalsCount(Number(actionable));
-      }
-    };
-
-    window.addEventListener("stb:withdrawal-updated", handleRealtimeWithdrawal);
-
-    return () => {
-      isMounted = false;
-      window.removeEventListener("stb:withdrawal-updated", handleRealtimeWithdrawal);
-    };
-  }, [location.pathname]);
-
-  // Nạp số lượng báo cáo cộng đồng chờ xử lý theo thời gian thực
-  useEffect(() => {
-    let isMounted = true;
-    adminReportApi
-      .listReports({ status: "pending", per_page: 1 })
-      .then((res) => {
-        if (!isMounted) return;
-        if (res?.counts?.pending !== undefined) {
-          setPendingReportsCount(res.counts.pending);
-        }
-      })
-      .catch(() => {});
-
-    const handleRealtimeReport = (e) => {
-      const nextPending = e?.detail?.pending_count;
-      if (nextPending !== undefined && nextPending !== null) {
-        setPendingReportsCount(Number(nextPending));
-      }
-    };
-
-    window.addEventListener("stb:report-updated", handleRealtimeReport);
-
-    return () => {
-      isMounted = false;
-      window.removeEventListener("stb:report-updated", handleRealtimeReport);
-    };
-  }, [location.pathname]);
-
-  // Tự động nạp số lượng hồ sơ KYC chờ duyệt và đồng bộ realtime trên mọi trang Admin
-  useEffect(() => {
-    const handleRealtimeKyc = (e) => {
-      const nextPending = e?.detail?.pending_count;
-      if (nextPending !== undefined && nextPending !== null) {
-        setPendingCount(Number(nextPending));
-      }
-    };
-
-    window.addEventListener("stb:kyc-updated", handleRealtimeKyc);
-
-    if (customPendingCount !== undefined) {
-      setPendingCount(customPendingCount);
-      return () => {
-        window.removeEventListener("stb:kyc-updated", handleRealtimeKyc);
-      };
-    }
-
-    let isMounted = true;
-    adminKycService
-      .fetchKycProviders({ status: "pending" })
-      .then((res) => {
-        if (!isMounted) return;
-        if (res?.meta?.pending_count !== undefined) {
-          setPendingCount(res.meta.pending_count);
-        }
-      })
-      .catch((err) => {
-        console.warn("[AdminSidebar] Fetch pending KYC error:", err.message);
-      });
-
-    return () => {
-      isMounted = false;
-      window.removeEventListener("stb:kyc-updated", handleRealtimeKyc);
-    };
-  }, [customPendingCount]);
-
-  // Đóng mobile menu khi chuyển trang
   useEffect(() => {
     setIsMobileMenuOpen(false);
   }, [location.pathname]);
@@ -222,6 +134,26 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
       return current.startsWith("/admin/providers") || current.startsWith("/admin/kyc");
     }
     return current.startsWith(item.path);
+  };
+
+  const resolveBadgeCount = (item) => {
+    if (item.badgeKey === "pending_kyc" && customPendingCount !== undefined) {
+      return Number(customPendingCount);
+    }
+    if (!item.badgeKey) return 0;
+    return Number(badges?.[item.badgeKey] ?? 0);
+  };
+
+  const resolveBadgeClasses = (item, active) => {
+    if (item.badgeTone === "rose") {
+      return active ? "bg-rose-600 text-white" : "bg-rose-100 text-rose-700";
+    }
+    if (item.badgeTone === "amber") {
+      return active ? "bg-amber-500 text-white" : "bg-amber-100 text-amber-800";
+    }
+    return active
+      ? "bg-brand-primary text-white"
+      : "bg-surface-elevated border border-border-subtle text-ink-primary";
   };
 
   const renderNavContent = () => (
@@ -246,7 +178,6 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
             </div>
           </Link>
 
-          {/* Nút đóng trên mobile */}
           <button
             type="button"
             onClick={() => setIsMobileMenuOpen(false)}
@@ -265,13 +196,7 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
           {ADMIN_NAV_LINKS.map((item) => {
             const Icon = item.icon;
             const active = isLinkActive(item);
-            const badgeCount = item.hasKycBadge
-              ? pendingCount
-              : item.hasReportBadge
-                ? pendingReportsCount
-                : item.hasWithdrawalBadge
-                  ? pendingWithdrawalsCount
-                  : item.badge;
+            const badgeCount = resolveBadgeCount(item);
 
             return (
               <Link
@@ -283,27 +208,20 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
                     : "text-ink-body hover:bg-slate-100/80 hover:text-ink-primary font-medium"
                 }`}
               >
-                <span className="flex items-center gap-3">
+                <span className="flex items-center gap-3 min-w-0">
                   <Icon
                     className={`w-4 h-4 shrink-0 transition-colors ${
                       active ? "text-brand-primary" : "text-ink-subtle"
                     }`}
                   />
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
 
-                {/* Badge số lượng thông báo */}
-                {Boolean(badgeCount && Number(badgeCount) > 0) && (
+                {badgeCount > 0 && (
                   <span
-                    className={`px-2 py-0.5 rounded-full text-xs font-bold transition-colors ${
-                      item.hasKycBadge || item.hasWithdrawalBadge
-                        ? active
-                          ? "bg-amber-500 text-white"
-                          : "bg-amber-100 text-amber-800"
-                        : "bg-surface-elevated border border-border-subtle text-ink-primary"
-                    }`}
+                    className={`px-2 py-0.5 rounded-full text-xs font-bold tabular-nums transition-colors shrink-0 ${resolveBadgeClasses(item, active)}`}
                   >
-                    {badgeCount}
+                    {badgeCount > 99 ? "99+" : badgeCount}
                   </span>
                 )}
               </Link>
@@ -323,7 +241,7 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
               {user?.name || "Quản trị viên"}
             </Typography>
             <Typography variant="caption" className="text-xs text-ink-subtle truncate block">
-              {user?.email || "admin@socialtravel.vn"}
+              {user?.email || "admin@socialtravelbooking.id.vn"}
             </Typography>
           </div>
         </div>
@@ -342,7 +260,6 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
 
   return (
     <>
-      {/* Nút Hamburger bật Sidebar trên Mobile */}
       <div className="lg:hidden w-full bg-surface-elevated border-b border-border-subtle px-4 py-3 flex items-center justify-between sticky top-0 z-30">
         <div className="flex items-center gap-2.5">
           <div className="w-7 h-7 rounded-lg bg-brand-primary text-white flex items-center justify-center">
@@ -361,7 +278,6 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
         </button>
       </div>
 
-      {/* Drawer Overlay Mobile */}
       {isMobileMenuOpen && (
         <div
           onClick={() => setIsMobileMenuOpen(false)}
@@ -369,7 +285,6 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
         />
       )}
 
-      {/* Sidebar Mobile Drawer */}
       <aside
         className={`fixed top-0 bottom-0 left-0 z-50 w-72 bg-surface-elevated border-r border-border-subtle transition-transform duration-300 lg:hidden ${
           isMobileMenuOpen ? "translate-x-0" : "-translate-x-full"
@@ -378,7 +293,6 @@ export default function AdminSidebar({ pendingCount: customPendingCount }) {
         {renderNavContent()}
       </aside>
 
-      {/* Sidebar Cố định trên Desktop */}
       <aside className="hidden lg:flex w-64 bg-surface-elevated border-r border-border-subtle flex-col shrink-0 min-h-screen sticky top-0 h-screen">
         {renderNavContent()}
       </aside>

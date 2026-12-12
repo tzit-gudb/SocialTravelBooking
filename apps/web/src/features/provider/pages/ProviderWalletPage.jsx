@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   AlertTriangle,
@@ -21,11 +22,30 @@ import ProviderLayout from "../layouts/ProviderLayout";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { queryKeys } from "../../../lib/queryClient";
 import { echo } from "../../../lib/echo";
 import { formatCurrencyVnd } from "../models/serviceFormModel";
 import providerWalletApi from "../services/providerWalletApi";
 import providerBankAccountApi from "../services/providerBankAccountApi";
 import ProviderWithdrawModal from "../components/ProviderWithdrawModal";
+
+const DEFAULT_WALLET = { balance: 0, locked_balance: 0, currency: "VND" };
+const DEFAULT_STATS = {
+  total_earned: 0,
+  total_withdrawn: 0,
+  pending_withdrawal_amount: 0,
+  pending_escrow_bookings_count: 0,
+  checked_in_bookings_count: 0,
+  paid_awaiting_confirmation_count: 0,
+};
+const DEFAULT_TX_COUNTS = {
+  all: 0,
+  booking_payment: 0,
+  withdraw: 0,
+  refund: 0,
+  commission: 0,
+};
+const DEFAULT_TX_META = { current_page: 1, last_page: 1, per_page: 15, total: 0 };
 
 const TX_FILTER_TABS = [
   { id: "all", label: "Tất cả" },
@@ -101,6 +121,7 @@ function normalizeWalletNote(note) {
  * Trang Quản lý Ví Doanh thu, Ký quỹ Escrow & Theo dõi Yêu cầu Rút tiền (/provider/wallet).
  */
 export default function ProviderWalletPage() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const typeFilter = searchParams.get("type") || "all";
   const currentPage = Math.max(1, Number(searchParams.get("page") || 1));
@@ -109,95 +130,66 @@ export default function ProviderWalletPage() {
     setSearchParams,
   );
 
-  const [providerId, setProviderId] = useState(null);
-  const [wallet, setWallet] = useState({ balance: 0, locked_balance: 0, currency: "VND" });
-  const [stats, setStats] = useState({
-    total_earned: 0,
-    total_withdrawn: 0,
-    pending_withdrawal_amount: 0,
-    pending_escrow_bookings_count: 0,
-    checked_in_bookings_count: 0,
-    paid_awaiting_confirmation_count: 0,
-  });
-  const [bankAccounts, setBankAccounts] = useState([]);
-  const [withdrawals, setWithdrawals] = useState([]);
-  const [transactions, setTransactions] = useState([]);
-  const [counts, setCounts] = useState({
-    all: 0,
-    booking_payment: 0,
-    withdraw: 0,
-    refund: 0,
-    commission: 0,
-  });
-  const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 15, total: 0 });
-
-  const [isLoadingSummary, setIsLoadingSummary] = useState(true);
-  const [isLoadingWithdrawals, setIsLoadingWithdrawals] = useState(true);
-  const [isLoadingTx, setIsLoadingTx] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [successToast, setSuccessToast] = useState("");
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
-  const [isWithdrawing, setIsWithdrawing] = useState(false);
 
   const [busyWithdrawalId, setBusyWithdrawalId] = useState(null);
   const [disputeTargetId, setDisputeTargetId] = useState(null);
   const [disputeNote, setDisputeNote] = useState("");
 
-  const fetchSummaryAndBanks = useCallback(async () => {
-    try {
-      const [summaryRes, bankRes] = await Promise.all([
-        providerWalletApi.getWalletSummary(),
-        providerBankAccountApi.list(),
-      ]);
-      const payload = summaryRes?.data;
-      if (payload?.provider_id) setProviderId(payload.provider_id);
-      if (payload?.wallet) setWallet(payload.wallet);
-      if (payload?.stats) setStats(payload.stats);
-      setBankAccounts(Array.isArray(bankRes?.data) ? bankRes.data : []);
-    } catch (err) {
-      setErrorMsg(err?.message || "Không thể tải thông tin ví doanh thu.");
-    } finally {
-      setIsLoadingSummary(false);
-    }
-  }, []);
+  const {
+    data: walletSummaryResponse,
+    isLoading: isLoadingSummary,
+    error: summaryError,
+  } = useQuery({
+    queryKey: queryKeys.providerWallet(),
+    queryFn: () => providerWalletApi.getWalletSummary(),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-  const fetchWithdrawals = useCallback(async () => {
-    try {
-      const res = await providerWalletApi.listWithdrawals({ per_page: 10 });
-      setWithdrawals(Array.isArray(res?.data) ? res.data : []);
-    } catch {
-      // Bỏ qua lỗi nền
-    } finally {
-      setIsLoadingWithdrawals(false);
-    }
-  }, []);
+  const { data: bankAccountsResponse } = useQuery({
+    queryKey: queryKeys.providerBankAccounts(),
+    queryFn: () => providerBankAccountApi.list(),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-  const fetchTransactions = useCallback(async () => {
-    try {
-      const res = await providerWalletApi.listTransactions({
-        type: typeFilter,
-        q: searchQuery,
-        page: currentPage,
-        per_page: 15,
-      });
-      setTransactions(Array.isArray(res?.data) ? res.data : []);
-      if (res?.counts) setCounts(res.counts);
-      if (res?.meta) setMeta(res.meta);
-    } catch (err) {
-      setErrorMsg(err?.message || "Không thể tải lịch sử giao dịch ví.");
-    } finally {
-      setIsLoadingTx(false);
-    }
-  }, [typeFilter, searchQuery, currentPage]);
+  const { data: withdrawalsResponse, isLoading: isLoadingWithdrawals } = useQuery({
+    queryKey: queryKeys.providerWalletWithdrawals({ per_page: 10 }),
+    queryFn: () => providerWalletApi.listWithdrawals({ per_page: 10 }),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
 
-  useEffect(() => {
-    fetchSummaryAndBanks();
-    fetchWithdrawals();
-  }, [fetchSummaryAndBanks, fetchWithdrawals]);
+  const txParams = {
+    type: typeFilter,
+    q: searchQuery,
+    page: currentPage,
+    per_page: 15,
+  };
 
-  useEffect(() => {
-    fetchTransactions();
-  }, [fetchTransactions]);
+  const {
+    data: transactionsResponse,
+    isLoading: isLoadingTx,
+    error: txError,
+  } = useQuery({
+    queryKey: queryKeys.providerWalletTransactions(txParams),
+    queryFn: () => providerWalletApi.listTransactions(txParams),
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+  });
+
+  const summaryPayload = walletSummaryResponse?.data;
+  const providerId = summaryPayload?.provider_id ?? null;
+  const wallet = summaryPayload?.wallet || DEFAULT_WALLET;
+  const stats = summaryPayload?.stats || DEFAULT_STATS;
+  const bankAccounts = Array.isArray(bankAccountsResponse?.data) ? bankAccountsResponse.data : [];
+  const withdrawals = Array.isArray(withdrawalsResponse?.data) ? withdrawalsResponse.data : [];
+  const transactions = Array.isArray(transactionsResponse?.data) ? transactionsResponse.data : [];
+  const counts = transactionsResponse?.counts || DEFAULT_TX_COUNTS;
+  const meta = transactionsResponse?.meta || DEFAULT_TX_META;
 
   // Realtime qua PrivateChannel: lắng nghe Escrow (booking + wallet.balance.updated) & rút tiền (withdrawal.updated)
   useEffect(() => {
@@ -206,26 +198,32 @@ export default function ProviderWalletPage() {
     const channel = echo.private(`provider.${providerId}`);
 
     const handleBookingUpdated = () => {
-      fetchSummaryAndBanks();
-      fetchTransactions();
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerWallet() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "wallet", "transactions"] });
     };
 
     const handleWalletBalanceUpdated = (payload) => {
       if (typeof payload?.balance === "number" && typeof payload?.locked_balance === "number") {
-        setWallet((prev) => ({
-          ...prev,
-          balance: payload.balance,
-          locked_balance: payload.locked_balance,
-        }));
+        queryClient.setQueryData(queryKeys.providerWallet(), (old) => {
+          if (!old?.data) return old;
+          return {
+            ...old,
+            data: {
+              ...old.data,
+              wallet: {
+                ...(old.data.wallet || DEFAULT_WALLET),
+                balance: payload.balance,
+                locked_balance: payload.locked_balance,
+              },
+            },
+          };
+        });
       }
-      fetchSummaryAndBanks();
-      fetchTransactions();
+      queryClient.invalidateQueries({ queryKey: ["provider", "wallet"] });
     };
 
     const handleWithdrawalUpdated = (payload) => {
-      fetchSummaryAndBanks();
-      fetchWithdrawals();
-      fetchTransactions();
+      queryClient.invalidateQueries({ queryKey: ["provider", "wallet"] });
 
       if (payload?.action === "paid") {
         setSuccessToast(
@@ -249,10 +247,9 @@ export default function ProviderWalletPage() {
       channel.stopListening(".wallet.balance.updated", handleWalletBalanceUpdated);
       channel.stopListening(".withdrawal.updated", handleWithdrawalUpdated);
     };
-  }, [providerId, fetchSummaryAndBanks, fetchWithdrawals, fetchTransactions]);
+  }, [providerId, queryClient]);
 
   const handleTypeChange = (nextType) => {
-    setIsLoadingTx(true);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("type", nextType);
@@ -262,7 +259,6 @@ export default function ProviderWalletPage() {
   };
 
   const handlePageChange = (nextPage) => {
-    setIsLoadingTx(true);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("page", String(nextPage));
@@ -270,57 +266,180 @@ export default function ProviderWalletPage() {
     });
   };
 
-  const handleWithdrawSubmit = async (formPayload) => {
-    setIsWithdrawing(true);
-    setErrorMsg("");
-    try {
-      const res = await providerWalletApi.withdraw(formPayload);
+  const withdrawMutation = useMutation({
+    mutationFn: (formPayload) => providerWalletApi.withdraw(formPayload),
+    onMutate: () => {
+      setErrorMsg("");
+    },
+    onSuccess: (res) => {
       setWithdrawModalOpen(false);
+
       if (res?.data?.wallet) {
-        setWallet(res.data.wallet);
+        queryClient.setQueryData(queryKeys.providerWallet(), (old) => {
+          if (!old?.data) return old;
+          return {
+            ...old,
+            data: {
+              ...old.data,
+              wallet: { ...(old.data.wallet || DEFAULT_WALLET), ...res.data.wallet },
+            },
+          };
+        });
       }
+
+      const createdWithdrawal = res?.data?.withdrawal || res?.data?.request;
+      if (createdWithdrawal?.id) {
+        queryClient.setQueryData(queryKeys.providerWalletWithdrawals({ per_page: 10 }), (old) => {
+          if (!old || !Array.isArray(old.data)) return old;
+          return {
+            ...old,
+            data: [createdWithdrawal, ...old.data.filter((w) => w.id !== createdWithdrawal.id)],
+          };
+        });
+      }
+
       setSuccessToast(res?.message || "Gửi yêu cầu rút tiền thành công!");
       setTimeout(() => setSuccessToast(""), 5000);
-      fetchSummaryAndBanks();
-      fetchWithdrawals();
-      fetchTransactions();
-    } finally {
-      setIsWithdrawing(false);
-    }
+
+      queryClient.invalidateQueries({ queryKey: ["provider", "wallet"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+    },
+  });
+
+  const handleWithdrawSubmit = (formPayload) => {
+    return withdrawMutation.mutateAsync(formPayload);
   };
 
-  const handleConfirmReceipt = async (withdrawalId) => {
-    setBusyWithdrawalId(withdrawalId);
-    setErrorMsg("");
-    try {
-      const res = await providerWalletApi.confirmReceipt(withdrawalId);
+  const confirmReceiptMutation = useMutation({
+    mutationFn: (withdrawalId) => providerWalletApi.confirmReceipt(withdrawalId),
+    onMutate: (withdrawalId) => {
+      setBusyWithdrawalId(withdrawalId);
+      setErrorMsg("");
+    },
+    onSuccess: (res, withdrawalId) => {
+      const confirmedAt = res?.data?.confirmed_at || new Date().toISOString();
+
+      queryClient.setQueriesData({ queryKey: ["provider", "wallet", "withdrawals"] }, (old) => {
+        if (!old || !Array.isArray(old.data)) return old;
+        return {
+          ...old,
+          data: old.data.map((w) =>
+            w.id === withdrawalId
+              ? { ...w, ...(res?.data || {}), status: "completed", confirmed_at: confirmedAt }
+              : w,
+          ),
+        };
+      });
+
+      queryClient.setQueryData(queryKeys.providerWallet(), (old) => {
+        if (!old?.data?.stats) return old;
+        return {
+          ...old,
+          data: {
+            ...old.data,
+            stats: {
+              ...old.data.stats,
+              paid_awaiting_confirmation_count: Math.max(
+                0,
+                Number(old.data.stats.paid_awaiting_confirmation_count || 0) - 1,
+              ),
+            },
+          },
+        };
+      });
+
       setSuccessToast(res?.message || "Đã xác nhận nhận khoản chi trả thành công!");
       setTimeout(() => setSuccessToast(""), 5000);
-      fetchSummaryAndBanks();
-      fetchWithdrawals();
-    } catch (err) {
+
+      queryClient.invalidateQueries({ queryKey: ["provider", "wallet"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+    },
+    onError: (err) => {
       setErrorMsg(err?.message || "Không thể xác nhận nhận tiền.");
-    } finally {
+    },
+    onSettled: () => {
       setBusyWithdrawalId(null);
-    }
+    },
+  });
+
+  const handleConfirmReceipt = (withdrawalId) => {
+    if (!withdrawalId || busyWithdrawalId) return;
+    confirmReceiptMutation.mutate(withdrawalId);
   };
 
-  const handleSubmitDispute = async (withdrawalId) => {
-    setBusyWithdrawalId(withdrawalId);
-    setErrorMsg("");
-    try {
-      const res = await providerWalletApi.reportIssue(withdrawalId, disputeNote);
+  const reportIssueMutation = useMutation({
+    mutationFn: ({ withdrawalId, note }) => providerWalletApi.reportIssue(withdrawalId, note),
+    onMutate: ({ withdrawalId }) => {
+      setBusyWithdrawalId(withdrawalId);
+      setErrorMsg("");
+    },
+    onSuccess: (res, { withdrawalId, note }) => {
+      queryClient.setQueriesData({ queryKey: ["provider", "wallet", "withdrawals"] }, (old) => {
+        if (!old || !Array.isArray(old.data)) return old;
+        return {
+          ...old,
+          data: old.data.map((w) =>
+            w.id === withdrawalId
+              ? {
+                  ...w,
+                  ...(res?.data || {}),
+                  status: "disputed",
+                  dispute_note: res?.data?.dispute_note ?? note,
+                }
+              : w,
+          ),
+        };
+      });
+
+      queryClient.setQueryData(queryKeys.providerWallet(), (old) => {
+        if (!old?.data?.stats) return old;
+        return {
+          ...old,
+          data: {
+            ...old.data,
+            stats: {
+              ...old.data.stats,
+              paid_awaiting_confirmation_count: Math.max(
+                0,
+                Number(old.data.stats.paid_awaiting_confirmation_count || 0) - 1,
+              ),
+            },
+          },
+        };
+      });
+
       setDisputeTargetId(null);
       setDisputeNote("");
       setSuccessToast(res?.message || "Đã gửi phản hồi tới Quản trị viên.");
       setTimeout(() => setSuccessToast(""), 5000);
-      fetchWithdrawals();
-    } catch (err) {
+
+      queryClient.invalidateQueries({ queryKey: ["provider", "wallet"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerBadges() });
+      queryClient.invalidateQueries({ queryKey: ["provider", "dashboard"] });
+    },
+    onError: (err) => {
       setErrorMsg(err?.message || "Không thể gửi phản hồi.");
-    } finally {
+    },
+    onSettled: () => {
       setBusyWithdrawalId(null);
-    }
+    },
+  });
+
+  const handleSubmitDispute = (withdrawalId) => {
+    if (!withdrawalId || busyWithdrawalId) return;
+    reportIssueMutation.mutate({ withdrawalId, note: disputeNote });
   };
+
+  const isWithdrawing = withdrawMutation.isPending;
+  const displayError =
+    errorMsg ||
+    (summaryError
+      ? summaryError?.message || "Không thể tải thông tin ví doanh thu."
+      : txError
+        ? txError?.message || "Không thể tải lịch sử giao dịch ví."
+        : "");
 
   return (
     <ProviderLayout
@@ -335,10 +454,10 @@ export default function ProviderWalletPage() {
           </div>
         ) : null}
 
-        {errorMsg ? (
+        {displayError ? (
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorMsg}</span>
+            <span>{displayError}</span>
           </div>
         ) : null}
 
