@@ -175,7 +175,22 @@ class PerformanceOptimizationTest extends TestCase
         $initialBookings = (int) $first->json('data.kpis.total_bookings_count');
 
         // 2. Tạo Booking mới -> Model observer tự động invalidate cache Admin Dashboard
-        $service = Service::where('status', ServiceStatus::Active->value)->firstOrFail();
+        $service = Service::where('status', ServiceStatus::Active->value)->first();
+        if (! $service) {
+            $location = Location::firstOrFail();
+            $service = Service::create([
+                'provider_id' => $this->approvedProvider->id,
+                'location_id' => $location->id,
+                'name' => 'Cache Test Service '.uniqid(),
+                'slug' => 'cache-test-service-'.uniqid(),
+                'type' => 'hotel',
+                'status' => ServiceStatus::Active->value,
+                'base_price' => 500000,
+                'price_unit' => 'phòng/đêm',
+                'address' => 'Đà Nẵng',
+                'description' => 'Dịch vụ kiểm thử cache invalidation.',
+            ]);
+        }
         Booking::create([
             'booking_code' => 'STBCACHE'.strtoupper(substr(uniqid(), -5)),
             'qr_checkin_token' => bin2hex(random_bytes(16)),
