@@ -35,3 +35,4 @@ apps/api/storage/app/private/trip_planner/
 
 # Local demo video renders
 demo-out/
+apps/mobile/public/maplibre-gl-worker.js

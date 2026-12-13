@@ -1,6 +1,6 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import maplibregl from "maplibre-gl";
+import * as maplibreglNamespace from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Crosshair, Maximize2, Minimize2 } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
@@ -11,6 +11,14 @@ import {
   getDayColor,
   POPULAR_PROVINCE_CENTERS,
 } from "../models/tripPlannerModel";
+
+const maplibregl = maplibreglNamespace?.Map
+  ? maplibreglNamespace
+  : maplibreglNamespace?.default || maplibreglNamespace;
+
+if (typeof window !== "undefined" && typeof maplibregl?.setWorkerUrl === "function") {
+  maplibregl.setWorkerUrl("/maplibre-gl-worker.js");
+}
 
 export default function TripMapCanvas({
   styleUrl = DEFAULT_MAP_STYLE_URL,
@@ -33,6 +41,7 @@ export default function TripMapCanvas({
   const onPickRef = useRef(onMapPickCoord);
   const onBoundsRef = useRef(onBoundsChange);
   const lastFittedSignatureRef = useRef("");
+  const [mapError, setMapError] = useState(null);
 
   pinModeRef.current = pinModeActive;
   onPickRef.current = onMapPickCoord;
@@ -43,20 +52,31 @@ export default function TripMapCanvas({
     const el = containerRef.current;
     if (!el || mapRef.current) return undefined;
 
+    if (!maplibregl?.Map) {
+      setMapError("Không thể khởi tạo thư viện bản đồ MapLibre GL JS.");
+      return undefined;
+    }
+
     const centerPreset =
       POPULAR_PROVINCE_CENTERS[provinceSlug] || POPULAR_PROVINCE_CENTERS["lam-dong"];
-    const map = new maplibregl.Map({
-      container: el,
-      style: styleUrl || DEFAULT_MAP_STYLE_URL,
-      center: [centerPreset.lng, centerPreset.lat],
-      zoom: centerPreset.zoom || 11.8,
-      attributionControl: false,
-    });
+    let map;
+    try {
+      map = new maplibregl.Map({
+        container: el,
+        style: styleUrl || DEFAULT_MAP_STYLE_URL,
+        center: [centerPreset.lng, centerPreset.lat],
+        zoom: centerPreset.zoom || 11.8,
+        attributionControl: false,
+      });
+    } catch (err) {
+      setMapError(err?.message || "Trình duyệt chưa hỗ trợ WebGL để hiển thị bản đồ vector.");
+      return undefined;
+    }
 
     map.addControl(
       new maplibregl.AttributionControl({
         compact: true,
-        customAttribution: attributions,
+        customAttribution: "Routing by OSRM",
       }),
       "bottom-right",
     );
@@ -291,11 +311,21 @@ export default function TripMapCanvas({
       <div
         ref={containerRef}
         style={{
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
           width: "100%",
           height: "100%",
-          minHeight: 240,
         }}
       />
+
+      {mapError ? (
+        <View style={styles.errorBanner}>
+          <AppText style={styles.errorBannerText}>{mapError}</AppText>
+        </View>
+      ) : null}
 
       {pinModeActive ? (
         <View style={styles.pinBanner}>
@@ -363,6 +393,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.lg,
+  },
+  errorBanner: {
+    position: "absolute",
+    top: spacing.md,
+    left: spacing.md,
+    right: spacing.md,
+    backgroundColor: colors.statusDangerBg,
+    borderWidth: 1,
+    borderColor: colors.statusDanger,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.lg,
+  },
+  errorBannerText: {
+    color: colors.statusDanger,
+    fontSize: 12.5,
+    fontWeight: "600",
   },
   pinBannerText: {
     color: "#FFFFFF",

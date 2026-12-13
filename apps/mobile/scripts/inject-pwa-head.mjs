@@ -1,13 +1,31 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const distDir = path.join(rootDir, "dist");
 const publicDir = path.join(rootDir, "public");
 const assetsDir = path.join(rootDir, "assets");
 const indexHtmlPath = path.join(distDir, "index.html");
+
+// Copy MapLibre GL JS v6 web worker to dist/maplibre-gl-worker.js (.js guarantees application/javascript MIME)
+try {
+  const maplibrePkgDir = path.dirname(require.resolve("maplibre-gl/package.json"));
+  const workerSrc = path.join(maplibrePkgDir, "dist", "maplibre-gl-worker.mjs");
+  if (fs.existsSync(workerSrc)) {
+    fs.mkdirSync(publicDir, { recursive: true });
+    fs.copyFileSync(workerSrc, path.join(publicDir, "maplibre-gl-worker.js"));
+    if (fs.existsSync(distDir)) {
+      fs.copyFileSync(workerSrc, path.join(distDir, "maplibre-gl-worker.js"));
+    }
+    console.log("[inject-pwa-head] Copied MapLibre GL worker -> dist/maplibre-gl-worker.js");
+  }
+} catch (err) {
+  console.warn("[inject-pwa-head] Could not copy maplibre-gl worker:", err?.message || err);
+}
 
 // Ensure PWA icons exist in both public/ and dist/
 const iconSource = path.join(assetsDir, "icon.png");
