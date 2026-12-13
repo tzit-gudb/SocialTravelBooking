@@ -24,5 +24,14 @@ apps/ai-service/models/*.zip
 apps/ai-service/**/__pycache__/
 *.pyc
 
+# AI Trip Planner heavy datasets & model binaries (keep on Google Drive)
+*.osm.pbf
+*.parquet
+*.npz
+*.joblib
+*.cbm
+apps/ai-service/models/trip_planner/
+apps/api/storage/app/private/trip_planner/
+
 # Local demo video renders
 demo-out/

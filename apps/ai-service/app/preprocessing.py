@@ -30,6 +30,8 @@ URL_PATTERN = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
 ZERO_WIDTH_PATTERN = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 ELONGATION_PATTERN = re.compile(r"([a-zA-ZÀ-ỹ])\1{2,}")
+# Protect currency shorthand like "800 k" / "500 k" before mapping standalone "k" -> "không"
+NUMERIC_K_SUFFIX_PATTERN = re.compile(r"(\d)\s+k(?![\wÀ-ỹ])", re.IGNORECASE)
 
 
 class VietnamesePreprocessor:
@@ -52,5 +54,6 @@ class VietnamesePreprocessor:
         s = unicodedata.normalize("NFC", s)
         s = self.tone_pattern.sub(lambda m: self.tone_map[m.group(0)], s)
         s = ELONGATION_PATTERN.sub(r"\1", s)
+        s = NUMERIC_K_SUFFIX_PATTERN.sub(r"\1k", s)
         s = self.teencode_pattern.sub(lambda m: self.teencode_map[m.group(1).lower()], s)
         return re.sub(r"\s+", " ", s).strip()

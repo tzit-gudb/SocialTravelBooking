@@ -44,6 +44,7 @@ x-laravel-common: &laravel-common
     - ../apps/api:/var/www/html
     - stb_api_vendor:/var/www/html/vendor
     - ../apps/api/storage/app/public:/var/www/html/public/storage
+    - ../docs/ai-trip-planner/vietnam_geo_catalog.json:/var/www/html/storage/app/private/vietnam_geo_catalog.json:ro
   depends_on:
     redis:
       condition: service_healthy
@@ -77,6 +78,9 @@ services:
     restart: unless-stopped
     environment:
       AI_MODELS_DIR: /app/models
+      TRIP_MODELS_DIR: /app/models/trip_planner
+      GEO_CATALOG_PATH: /app/config/vietnam_geo_catalog.json
+      TRIP_CANDIDATE_PRECAP: 500
       ORT_INTRA_THREADS: 4
       MOD_FLAG_THRESHOLD_SOCIAL: 0.34
       MOD_FLAG_THRESHOLD_REVIEW: 0.42
@@ -86,12 +90,13 @@ services:
       - "127.0.0.1:8001:8001"
     volumes:
       - ../apps/ai-service/models:/app/models:ro
+      - ../docs/ai-trip-planner/vietnam_geo_catalog.json:/app/config/vietnam_geo_catalog.json:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 40s
+      start_period: 60s
     networks:
       - stb_backend_net
 
