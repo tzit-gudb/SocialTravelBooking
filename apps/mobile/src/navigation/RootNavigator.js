@@ -15,7 +15,10 @@ import SepayPaymentScreen from "../features/booking/screens/SepayPaymentScreen";
 import PaymentSuccessScreen from "../features/booking/screens/PaymentSuccessScreen";
 import ProfileScreen from "../features/tourist/screens/ProfileScreen";
 import SocialAppScreen from "../features/social/screens/SocialAppScreen";
-import TripPlannerStudioScreen from "../features/trip-planner/screens/TripPlannerStudioScreen";
+import TripPlannerHubScreen from "../features/trip-planner/screens/TripPlannerHubScreen";
+import CreateTripFormScreen from "../features/trip-planner/screens/CreateTripFormScreen";
+import AiTripSetupScreen from "../features/trip-planner/screens/AiTripSetupScreen";
+import TripDetailScreen from "../features/trip-planner/screens/TripDetailScreen";
 import ToursScreen from "../features/tour/screens/ToursScreen";
 import DetailScreen from "../features/tour/screens/DetailScreen";
 
@@ -93,7 +96,22 @@ export default function RootNavigator() {
       />
       <Stack.Screen
         name="AiTripPlanner"
-        component={TripPlannerStudioScreen}
+        component={TripPlannerHubScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="CreateTripForm"
+        component={CreateTripFormScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="AiTripSetup"
+        component={AiTripSetupScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="TripDetail"
+        component={TripDetailScreen}
         options={{ headerShown: false }}
       />
       <Stack.Screen name="Auth" component={AuthScreen} />

@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import * as maplibreglNamespace from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Crosshair, Maximize2, Minimize2 } from "lucide-react-native";
+import { Crosshair } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import { colors, radius, spacing } from "../../../theme/tokens";
 import {
-  DEFAULT_ATTRIBUTIONS,
+  CATEGORY_COLORS,
   DEFAULT_MAP_STYLE_URL,
   getDayColor,
   POPULAR_PROVINCE_CENTERS,
@@ -20,17 +20,53 @@ if (typeof window !== "undefined" && typeof maplibregl?.setWorkerUrl === "functi
   maplibregl.setWorkerUrl("/maplibre-gl-worker.js");
 }
 
+/**
+ * Tinh chỉnh bảng màu vector OpenFreeMap Positron cho hài hòa tuyệt đối với Design System SocialTravelBooking
+ * (nền sáng sạch, nước biển xanh trời dịu, công viên xanh ngọc nhẹ, làm nổi bật tuyến đường & điểm đến).
+ */
+function applyBrandMapTheme(map) {
+  try {
+    const style = map.getStyle();
+    if (!style || !Array.isArray(style.layers)) return;
+    for (const layer of style.layers) {
+      const id = String(layer.id || "").toLowerCase();
+      if (layer.type === "background") {
+        map.setPaintProperty(layer.id, "background-color", "#F8FAFC");
+      } else if (layer.type === "fill" && (id.includes("water") || id.includes("ocean"))) {
+        map.setPaintProperty(layer.id, "fill-color", "#BAE6FD");
+      } else if (
+        layer.type === "fill" &&
+        (id.includes("park") ||
+          id.includes("wood") ||
+          id.includes("forest") ||
+          id.includes("grass") ||
+          id.includes("landcover"))
+      ) {
+        map.setPaintProperty(layer.id, "fill-color", "#DCFCE7");
+        map.setPaintProperty(layer.id, "fill-opacity", 0.72);
+      } else if (layer.type === "fill" && id.includes("building")) {
+        map.setPaintProperty(layer.id, "fill-color", "#E2E8F0");
+        map.setPaintProperty(layer.id, "fill-opacity", 0.55);
+      } else if (layer.type === "line" && (id.includes("waterway") || id.includes("river"))) {
+        map.setPaintProperty(layer.id, "line-color", "#7DD3FC");
+      }
+    }
+  } catch {
+    // An toàn nếu style layer khác tên
+  }
+}
+
 export default function TripMapCanvas({
   styleUrl = DEFAULT_MAP_STYLE_URL,
-  attributions = DEFAULT_ATTRIBUTIONS,
   provinceSlug = "lam-dong",
   items = [],
+  explorePois = [],
   selectedStopKey = null,
   pinModeActive = false,
-  expanded = false,
-  onToggleExpand,
   onTogglePinMode,
   onSelectStop,
+  onSelectExplorePoi,
+  onClickMapFeature,
   onMapPickCoord,
   onBoundsChange,
 }) {
@@ -40,20 +76,25 @@ export default function TripMapCanvas({
   const pinModeRef = useRef(pinModeActive);
   const onPickRef = useRef(onMapPickCoord);
   const onBoundsRef = useRef(onBoundsChange);
+  const onExploreRef = useRef(onSelectExplorePoi);
+  const onFeatureRef = useRef(onClickMapFeature);
+  const exploreMapRef = useRef(new Map());
   const lastFittedSignatureRef = useRef("");
   const [mapError, setMapError] = useState(null);
 
   pinModeRef.current = pinModeActive;
   onPickRef.current = onMapPickCoord;
   onBoundsRef.current = onBoundsChange;
+  onExploreRef.current = onSelectExplorePoi;
+  onFeatureRef.current = onClickMapFeature;
 
-  // Khởi tạo MapLibre GL JS 1 lần duy nhất
+  // Khởi tạo MapLibre GL JS 1 lần
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return undefined;
 
     if (!maplibregl?.Map) {
-      setMapError("Không thể khởi tạo thư viện bản đồ MapLibre GL JS.");
+      setMapError("Không thể khởi tạo bản đồ.");
       return undefined;
     }
 
@@ -65,11 +106,11 @@ export default function TripMapCanvas({
         container: el,
         style: styleUrl || DEFAULT_MAP_STYLE_URL,
         center: [centerPreset.lng, centerPreset.lat],
-        zoom: centerPreset.zoom || 11.8,
+        zoom: centerPreset.zoom || 12.2,
         attributionControl: false,
       });
     } catch (err) {
-      setMapError(err?.message || "Trình duyệt chưa hỗ trợ WebGL để hiển thị bản đồ vector.");
+      setMapError(err?.message || "Trình duyệt chưa hỗ trợ WebGL để hiển thị bản đồ.");
       return undefined;
     }
 
@@ -80,7 +121,7 @@ export default function TripMapCanvas({
       }),
       "bottom-right",
     );
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
     const emitBounds = () => {
       if (!onBoundsRef.current) return;
@@ -95,14 +136,54 @@ export default function TripMapCanvas({
     };
 
     map.on("load", () => {
+      applyBrandMapTheme(map);
       emitBounds();
     });
     map.on("moveend", emitBounds);
+
     map.on("click", (ev) => {
-      if (pinModeRef.current && onPickRef.current && ev?.lngLat) {
-        onPickRef.current({
-          lat: Number(ev.lngLat.lat.toFixed(6)),
-          lng: Number(ev.lngLat.lng.toFixed(6)),
+      if (!ev?.lngLat) return;
+      const coord = {
+        lat: Number(ev.lngLat.lat.toFixed(6)),
+        lng: Number(ev.lngLat.lng.toFixed(6)),
+      };
+
+      // 1. Chế độ chấm ghim tự do -> ưu tiên tạo ghim tùy chỉnh
+      if (pinModeRef.current && onPickRef.current) {
+        onPickRef.current(coord);
+        return;
+      }
+
+      // 2. Kiểm tra chạm trực tiếp vào lớp chấm POI `vietnam_pois`
+      if (map.getLayer("stb-explore-pois-circle")) {
+        const hitPois = map.queryRenderedFeatures(ev.point, {
+          layers: ["stb-explore-pois-circle", "stb-explore-pois-label"],
+        });
+        if (hitPois.length > 0) {
+          const extId = hitPois[0].properties?.poiKey;
+          const foundPoi = exploreMapRef.current.get(String(extId));
+          if (foundPoi && onExploreRef.current) {
+            onExploreRef.current(foundPoi);
+            return;
+          }
+        }
+      }
+
+      // 3. Kiểm tra chạm vào nhãn địa danh gốc trên bản đồ vector OpenFreeMap
+      const rendered = map.queryRenderedFeatures(ev.point);
+      const namedFeature = rendered.find(
+        (f) =>
+          f?.properties?.name &&
+          String(f.layer?.id || "")
+            .toLowerCase()
+            .match(/poi|label|place|building|park|water/),
+      );
+      if (namedFeature && onFeatureRef.current) {
+        onFeatureRef.current({
+          name: String(namedFeature.properties.name),
+          lat: coord.lat,
+          lng: coord.lng,
+          poi_category: String(namedFeature.properties.class || "attraction"),
         });
       }
     });
@@ -116,15 +197,6 @@ export default function TripMapCanvas({
     };
   }, [styleUrl]);
 
-  // Resize map khi mở rộng/thu gọn khung bản đồ
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const t = setTimeout(() => map.resize(), 120);
-    return () => clearTimeout(t);
-  }, [expanded]);
-
-  // Đổi con trỏ khi bật chế độ chấm ghim tùy chỉnh
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -134,22 +206,102 @@ export default function TripMapCanvas({
     }
   }, [pinModeActive]);
 
-  // Bay tới trung tâm tỉnh khi chưa có điểm dừng nào
+  // Bay tới tâm tỉnh nếu chưa có điểm dừng
   useEffect(() => {
     const map = mapRef.current;
     if (!map || items.length > 0) return;
     const preset = POPULAR_PROVINCE_CENTERS[provinceSlug];
     if (preset) {
-      map.flyTo({ center: [preset.lng, preset.lat], zoom: preset.zoom || 11.5, duration: 600 });
+      map.flyTo({ center: [preset.lng, preset.lat], zoom: preset.zoom || 12.0, duration: 550 });
     }
   }, [provinceSlug, items.length]);
 
-  // Cập nhật Markers đánh số 1->2->3->4 & Polyline GeoJSON theo ngày
+  // Cập nhật lớp POI tương tác trực tiếp trên bản đồ (`vietnam_pois` theo vùng đang xem)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    // 1. Vẽ lại Markers
+    const lookup = new Map();
+    const features = [];
+    (explorePois || []).forEach((p) => {
+      const lat = Number(p.lat);
+      const lng = Number(p.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const key = String(p.id || p.external_id || `${lat},${lng}`);
+      lookup.set(key, p);
+      features.push({
+        type: "Feature",
+        properties: {
+          poiKey: key,
+          name: p.name || "",
+          color: p.service_id
+            ? colors.secondaryWarm
+            : CATEGORY_COLORS[p.poi_category] || colors.brandPrimary,
+          isStb: p.service_id ? 1 : 0,
+        },
+        geometry: { type: "Point", coordinates: [lng, lat] },
+      });
+    });
+    exploreMapRef.current = lookup;
+
+    const syncExploreLayer = () => {
+      const fc = { type: "FeatureCollection", features };
+      const existing = map.getSource("stb-explore-pois");
+      if (existing) {
+        existing.setData(fc);
+        return;
+      }
+      map.addSource("stb-explore-pois", { type: "geojson", data: fc });
+      map.addLayer({
+        id: "stb-explore-pois-circle",
+        type: "circle",
+        source: "stb-explore-pois",
+        paint: {
+          "circle-radius": ["case", ["==", ["get", "isStb"], 1], 8, 6.5],
+          "circle-color": ["get", "color"],
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#FFFFFF",
+          "circle-opacity": 0.92,
+        },
+      });
+      map.addLayer({
+        id: "stb-explore-pois-label",
+        type: "symbol",
+        source: "stb-explore-pois",
+        minzoom: 12.3,
+        layout: {
+          "text-field": ["get", "name"],
+          "text-size": 11,
+          "text-offset": [0, 1.3],
+          "text-anchor": "top",
+          "text-max-width": 12,
+        },
+        paint: {
+          "text-color": "#0F172A",
+          "text-halo-color": "#FFFFFF",
+          "text-halo-width": 1.6,
+        },
+      });
+      map.on("mouseenter", "stb-explore-pois-circle", () => {
+        if (!pinModeRef.current) map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", "stb-explore-pois-circle", () => {
+        if (!pinModeRef.current) map.getCanvas().style.cursor = "";
+      });
+    };
+
+    if (map.isStyleLoaded()) {
+      syncExploreLayer();
+    } else {
+      map.once("load", syncExploreLayer);
+    }
+  }, [explorePois]);
+
+  // Vẽ Markers đánh số 1->2->3->4 và Polyline OSRM cho các điểm trong lịch trình
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
 
@@ -179,7 +331,7 @@ export default function TripMapCanvas({
       el.style.fontWeight = "700";
       el.style.fontSize = isSelected ? "14px" : "12px";
       el.style.fontFamily = "'Plus Jakarta Sans', sans-serif";
-      el.style.boxShadow = "0 4px 12px rgba(15, 23, 42, 0.28)";
+      el.style.boxShadow = "0 4px 12px rgba(15, 23, 42, 0.25)";
       el.style.cursor = "pointer";
       el.style.display = "flex";
       el.style.alignItems = "center";
@@ -189,14 +341,13 @@ export default function TripMapCanvas({
 
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        if (onSelectStop) onSelectStop(item);
+        onSelectStop?.(item);
       });
 
       const marker = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
       markersRef.current.push(marker);
     });
 
-    // 2. Vẽ lại Polyline theo từng ngày
     const updateRouteLayer = () => {
       const features = [];
       const byDay = new Map();
@@ -224,10 +375,7 @@ export default function TripMapCanvas({
               color,
               dashed: curr.route_source === "haversine_fallback" ? 1 : 0,
             },
-            geometry: {
-              type: "LineString",
-              coordinates: coords,
-            },
+            geometry: { type: "LineString", coordinates: coords },
           });
         }
       });
@@ -244,11 +392,7 @@ export default function TripMapCanvas({
           source: "stb-trip-routes",
           filter: ["==", ["get", "dashed"], 0],
           layout: { "line-join": "round", "line-cap": "round" },
-          paint: {
-            "line-color": ["get", "color"],
-            "line-width": 4,
-            "line-opacity": 0.9,
-          },
+          paint: { "line-color": ["get", "color"], "line-width": 4.2, "line-opacity": 0.92 },
         });
         map.addLayer({
           id: "stb-trip-routes-dashed",
@@ -272,7 +416,6 @@ export default function TripMapCanvas({
       map.once("load", updateRouteLayer);
     }
 
-    // 3. Auto fitBounds khi danh sách tọa độ thay đổi
     const sig = items
       .map((x) => `${x.day_number}:${Number(x.lat).toFixed(4)},${Number(x.lng).toFixed(4)}`)
       .join("|");
@@ -287,12 +430,15 @@ export default function TripMapCanvas({
       } else {
         const bounds = new maplibregl.LngLatBounds();
         items.forEach((it) => bounds.extend([Number(it.lng), Number(it.lat)]));
-        map.fitBounds(bounds, { padding: 52, maxZoom: 14.5, duration: 600 });
+        map.fitBounds(bounds, {
+          padding: { top: 120, bottom: 90, left: 48, right: 48 },
+          maxZoom: 14.5,
+          duration: 600,
+        });
       }
     }
   }, [items, selectedStopKey, onSelectStop]);
 
-  // Focus mượt vào marker khi người dùng chọn thẻ trong timeline
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !selectedStopKey) return;
@@ -300,8 +446,8 @@ export default function TripMapCanvas({
     if (found) {
       map.easeTo({
         center: [Number(found.lng), Number(found.lat)],
-        zoom: Math.max(map.getZoom(), 13.5),
-        duration: 400,
+        zoom: Math.max(map.getZoom(), 13.8),
+        duration: 380,
       });
     }
   }, [selectedStopKey]);
@@ -330,142 +476,88 @@ export default function TripMapCanvas({
       {pinModeActive ? (
         <View style={styles.pinBanner}>
           <AppText style={styles.pinBannerText}>
-            Chạm vào bất kỳ vị trí nào trên bản đồ để thả ghim
+            Chạm vào bất kỳ tọa độ nào trên bản đồ để ghim điểm tự do
           </AppText>
         </View>
       ) : null}
 
-      <View style={styles.floatingControls}>
-        <Pressable
-          onPress={onTogglePinMode}
-          style={({ pressed }) => [
-            styles.controlBtn,
-            pinModeActive && styles.controlBtnActive,
-            pressed && { opacity: 0.85 },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Chấm ghim tùy chỉnh trên bản đồ"
-        >
-          <Crosshair size={16} color={pinModeActive ? "#FFFFFF" : colors.inkPrimary} />
-          <AppText style={[styles.controlBtnText, pinModeActive && { color: "#FFFFFF" }]}>
-            {pinModeActive ? "Đang ghim" : "Ghim tùy chỉnh"}
-          </AppText>
-        </Pressable>
-
-        {onToggleExpand ? (
+      <View style={styles.bottomLeftControls}>
+        {onTogglePinMode ? (
           <Pressable
-            onPress={onToggleExpand}
-            style={({ pressed }) => [styles.iconControlBtn, pressed && { opacity: 0.85 }]}
-            accessibilityRole="button"
-            accessibilityLabel={expanded ? "Thu gọn bản đồ" : "Mở rộng bản đồ"}
+            onPress={onTogglePinMode}
+            style={({ pressed }) => [
+              styles.pinBtn,
+              pinModeActive && styles.pinBtnActive,
+              pressed && { opacity: 0.85 },
+            ]}
           >
-            {expanded ? (
-              <Minimize2 size={16} color={colors.inkPrimary} />
-            ) : (
-              <Maximize2 size={16} color={colors.inkPrimary} />
-            )}
+            <Crosshair size={15} color={pinModeActive ? "#FFFFFF" : colors.inkPrimary} />
+            <AppText style={[styles.pinBtnText, pinModeActive && { color: "#FFFFFF" }]}>
+              {pinModeActive ? "Đang chọn tọa độ" : "Ghim tự do"}
+            </AppText>
           </Pressable>
         ) : null}
-      </View>
 
-      <View style={styles.attributionChip}>
-        <AppText style={styles.attributionText} numberOfLines={1}>
-          OpenFreeMap · OpenStreetMap · OSRM
-        </AppText>
+        <View style={styles.attributionChip}>
+          <AppText style={styles.attributionText} numberOfLines={1}>
+            OpenFreeMap · OpenStreetMap · OSRM
+          </AppText>
+        </View>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrapper: {
-    flex: 1,
-    position: "relative",
-    backgroundColor: "#E2E8F0",
-    overflow: "hidden",
-  },
+  wrapper: { flex: 1, position: "relative", backgroundColor: "#F1F5F9", overflow: "hidden" },
   pinBanner: {
     position: "absolute",
-    top: spacing.sm,
-    left: spacing.sm,
-    right: 52,
+    top: 112,
+    left: spacing.md,
+    right: spacing.md,
     backgroundColor: colors.surfaceObsidian,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.lg,
   },
+  pinBannerText: { color: "#FFFFFF", fontSize: 12.5, fontWeight: "600", textAlign: "center" },
   errorBanner: {
     position: "absolute",
-    top: spacing.md,
+    top: 112,
     left: spacing.md,
     right: spacing.md,
     backgroundColor: colors.statusDangerBg,
     borderWidth: 1,
     borderColor: colors.statusDanger,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    padding: spacing.md,
     borderRadius: radius.lg,
   },
-  errorBannerText: {
-    color: colors.statusDanger,
-    fontSize: 12.5,
-    fontWeight: "600",
-  },
-  pinBannerText: {
-    color: "#FFFFFF",
-    fontSize: 12.5,
-    fontWeight: "600",
-  },
-  floatingControls: {
+  errorBannerText: { color: colors.statusDanger, fontSize: 12.5, fontWeight: "600" },
+  bottomLeftControls: {
     position: "absolute",
-    left: spacing.sm,
-    bottom: spacing.sm + 24,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
+    left: spacing.md,
+    bottom: spacing.md,
+    gap: 6,
+    alignItems: "flex-start",
   },
-  controlBtn: {
+  pinBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     backgroundColor: "#FFFFFF",
-    paddingHorizontal: spacing.md,
-    minHeight: 38,
+    paddingHorizontal: 12,
+    minHeight: 36,
     borderRadius: radius.full,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
   },
-  controlBtnActive: {
-    backgroundColor: colors.brandPrimary,
-    borderColor: colors.brandPrimary,
-  },
-  controlBtnText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: colors.inkPrimary,
-  },
-  iconControlBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.full,
-    backgroundColor: "#FFFFFF",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-  },
+  pinBtnActive: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  pinBtnText: { fontSize: 12, fontWeight: "600", color: colors.inkPrimary },
   attributionChip: {
-    position: "absolute",
-    left: spacing.sm,
-    bottom: 6,
-    backgroundColor: "rgba(255, 255, 255, 0.88)",
+    backgroundColor: "rgba(255, 255, 255, 0.9)",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.sm,
   },
-  attributionText: {
-    fontSize: 10.5,
-    color: colors.inkSubtle,
-    fontWeight: "500",
-  },
+  attributionText: { fontSize: 10.5, color: colors.inkSubtle, fontWeight: "500" },
 });

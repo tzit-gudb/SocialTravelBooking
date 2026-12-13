@@ -1,6 +1,6 @@
 import { colors } from "../../../theme/tokens";
 
-export const DEFAULT_MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+export const DEFAULT_MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 
 export const DEFAULT_ATTRIBUTIONS = [
   "OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors",
@@ -8,25 +8,62 @@ export const DEFAULT_ATTRIBUTIONS = [
 ];
 
 export const DAY_ROUTE_COLORS = [
-  colors.brandPrimary, // Day 1: Sky Blue
-  colors.secondaryLagoon, // Day 2: Lagoon Teal
-  colors.secondaryWarm, // Day 3: Sunset Orange
-  "#7C3AED", // Day 4: Violet
-  colors.statusDanger, // Day 5: Rose
-  "#0F766E", // Day 6: Deep Teal
-  "#B45309", // Day 7: Amber
+  colors.brandPrimary, // Ngày 1: Sky Blue
+  colors.secondaryLagoon, // Ngày 2: Lagoon Teal
+  colors.secondaryWarm, // Ngày 3: Sunset Orange
+  "#7C3AED", // Ngày 4: Violet
+  colors.statusDanger, // Ngày 5: Rose
+  "#0F766E", // Ngày 6: Deep Teal
+  "#B45309", // Ngày 7: Amber
 ];
 
 export const CATEGORY_LABELS = {
-  food: "Ẩm thực",
-  cafe: "Cafe & Trà",
-  attraction: "Tham quan",
+  food: "Ăn uống",
+  cafe: "Cà phê",
+  attraction: "Điểm đến",
   nature: "Thiên nhiên",
   entertainment: "Vui chơi",
-  shopping_nightlife: "Chợ đêm",
+  shopping_nightlife: "Chợ đêm & Mua sắm",
   stay: "Lưu trú",
-  stb_service: "Dịch vụ STB",
+  stb_service: "Dịch vụ đặt ngay",
 };
+
+export const CATEGORY_COLORS = {
+  food: "#EA580C",
+  cafe: "#92400E",
+  attraction: "#0284C7",
+  nature: "#0D9488",
+  entertainment: "#7C3AED",
+  shopping_nightlife: "#DB2777",
+  stay: "#475569",
+  stb_service: "#F97316",
+};
+
+export const SMART_PLACE_GROUPS = [
+  { key: "", label: "Tất cả" },
+  { key: "destination", label: "Điểm đến" },
+  { key: "food", label: "Ăn uống" },
+  { key: "cafe", label: "Cà phê" },
+  { key: "nightlife", label: "Chợ đêm" },
+  { key: "stay", label: "Lưu trú & STB" },
+];
+
+export const GROUP_TYPE_OPTIONS = [
+  { key: "solo", label: "Đi một mình", defaultCount: 1 },
+  { key: "couple", label: "Cặp đôi", defaultCount: 2 },
+  { key: "friends", label: "Nhóm bạn", defaultCount: 4 },
+  { key: "family", label: "Gia đình", defaultCount: 4 },
+  { key: "company", label: "Công ty / Đoàn", defaultCount: 8 },
+];
+
+export const EXPENSE_CATEGORIES = [
+  { key: "food", label: "Ăn uống" },
+  { key: "stay", label: "Lưu trú" },
+  { key: "transport", label: "Di chuyển" },
+  { key: "ticket", label: "Vé tham quan" },
+  { key: "shopping", label: "Mua sắm" },
+  { key: "other", label: "Khác" },
+];
 
 export const SLOT_LABELS = {
   morning: "Sáng",
@@ -38,64 +75,110 @@ export const SLOT_LABELS = {
 };
 
 export const PRICE_SOURCE_LABELS = {
-  official_stb: { label: "Giá niêm yết STB", tone: "warm" },
-  osm_fee: { label: "Giá vé niêm yết", tone: "success" },
-  curated_flagship_2026: { label: "Giá vé tham khảo chuẩn", tone: "success" },
-  ai_estimated: { label: "Giá tham khảo (AI)", tone: "neutral" },
-  model_predicted: { label: "Giá tham khảo (AI)", tone: "neutral" },
+  official_stb: { label: "Giá niêm yết", tone: "warm" },
+  osm_fee: { label: "Giá công khai", tone: "success" },
+  curated_flagship_2026: { label: "Giá vé tham khảo", tone: "success" },
+  ai_estimated: { label: "Mức giá dự tính", tone: "neutral" },
+  model_predicted: { label: "Mức giá dự tính", tone: "neutral" },
   user_custom: { label: "Tự nhập", tone: "brand" },
 };
 
 export const QUICK_AI_PROMPTS = [
-  "Đi Đà Lạt 3 ngày 2 đêm 5 triệu 2 người thích săn mây, cafe chill, tránh đông đúc",
-  "Phú Quốc 3n2d gia đình 4 người 15tr thích biển đảo hải sản, mỗi ngày tối đa 4 điểm, tránh bar đêm",
-  "Đà Nẵng Hội An 3 ngày 2 đêm nhóm 4 bạn 10 triệu thích ẩm thực biển và chợ đêm",
-  "Lên Sa Pa 2n1d 2 người 4 triệu săn mây thiên nhiên, ăn đặc sản Tây Bắc tiết kiệm",
+  "Đi Đà Lạt 3 ngày 2 đêm cho 2 người, ngân sách 5 triệu, thích săn mây và quán cà phê yên tĩnh",
+  "Đi Phú Quốc 3 ngày 2 đêm cùng gia đình 4 người, ngân sách 14 triệu, tắm biển và ăn hải sản, mỗi ngày 4 điểm",
+  "Đà Nẵng kết hợp Hội An 3 ngày 2 đêm cho nhóm 4 bạn, ngân sách 10 triệu, thích ẩm thực và phố cổ buổi tối",
+  "Lên Sa Pa 2 ngày 1 đêm 2 người ngân sách 4 triệu, ngắm núi săn mây và thưởng thức đặc sản Tây Bắc",
 ];
 
 export const POPULAR_PROVINCE_CENTERS = {
-  "lam-dong": { lat: 11.9404, lng: 108.4583, zoom: 12.2, name: "Tỉnh Lâm Đồng", hub: "da-lat" },
-  "da-nang": { lat: 16.0544, lng: 108.2022, zoom: 11.8, name: "Thành phố Đà Nẵng", hub: "da-nang" },
-  "an-giang": { lat: 10.227, lng: 103.963, zoom: 11.2, name: "Tỉnh An Giang", hub: "phu-quoc" },
+  "lam-dong": {
+    lat: 11.9404,
+    lng: 108.4583,
+    zoom: 12.2,
+    name: "Lâm Đồng (Đà Lạt · Mũi Né)",
+    hub: "da-lat",
+  },
+  "da-nang": {
+    lat: 16.0544,
+    lng: 108.2022,
+    zoom: 11.8,
+    name: "Đà Nẵng (Hội An · Bà Nà)",
+    hub: "da-nang",
+  },
+  "an-giang": {
+    lat: 10.227,
+    lng: 103.963,
+    zoom: 11.2,
+    name: "An Giang (Phú Quốc)",
+    hub: "phu-quoc",
+  },
   "khanh-hoa": {
     lat: 12.2388,
     lng: 109.1967,
     zoom: 12.0,
-    name: "Tỉnh Khánh Hòa",
+    name: "Khánh Hòa (Nha Trang · Vĩnh Hy)",
     hub: "nha-trang",
   },
-  "ha-noi": { lat: 21.0285, lng: 105.8542, zoom: 12.2, name: "Thành phố Hà Nội", hub: "ha-noi" },
+  "ha-noi": { lat: 21.0285, lng: 105.8542, zoom: 12.2, name: "Hà Nội", hub: "ha-noi" },
   "tp-ho-chi-minh": {
     lat: 10.7769,
     lng: 106.7009,
     zoom: 12.0,
-    name: "Thành phố Hồ Chí Minh",
+    name: "TP. Hồ Chí Minh (Vũng Tàu · Côn Đảo)",
     hub: "tp-ho-chi-minh",
   },
-  hue: { lat: 16.4637, lng: 107.5909, zoom: 12.2, name: "Thành phố Huế", hub: "hue" },
-  "lao-cai": { lat: 22.3364, lng: 103.8438, zoom: 12.4, name: "Tỉnh Lào Cai", hub: "sa-pa" },
+  hue: { lat: 16.4637, lng: 107.5909, zoom: 12.2, name: "Huế", hub: "hue" },
+  "lao-cai": { lat: 22.3364, lng: 103.8438, zoom: 12.4, name: "Lào Cai (Sa Pa)", hub: "sa-pa" },
   "ninh-binh": {
     lat: 20.2506,
     lng: 105.9745,
     zoom: 11.8,
-    name: "Tỉnh Ninh Bình",
+    name: "Ninh Bình (Tràng An)",
     hub: "ninh-binh",
   },
   "quang-ninh": {
     lat: 20.9599,
     lng: 107.0425,
     zoom: 11.4,
-    name: "Tỉnh Quảng Ninh",
+    name: "Quảng Ninh (Hạ Long)",
     hub: "vinh-ha-long",
   },
   "gia-lai": {
     lat: 13.783,
     lng: 109.2197,
     zoom: 11.6,
-    name: "Tỉnh Gia Lai",
+    name: "Gia Lai (Quy Nhơn · Kỳ Co)",
     hub: "quy-nhon-ky-co",
   },
-  "can-tho": { lat: 10.0452, lng: 105.7469, zoom: 12.2, name: "Thành phố Cần Thơ", hub: "can-tho" },
+  "can-tho": { lat: 10.0452, lng: 105.7469, zoom: 12.2, name: "Cần Thơ", hub: "can-tho" },
+  "hai-phong": {
+    lat: 20.7278,
+    lng: 107.0482,
+    zoom: 11.6,
+    name: "Hải Phòng (Cát Bà)",
+    hub: "cat-ba",
+  },
+  "quang-tri": {
+    lat: 17.5906,
+    lng: 106.2833,
+    zoom: 11.4,
+    name: "Quảng Trị (Phong Nha)",
+    hub: "phong-nha-ke-bang",
+  },
+  "quang-ngai": {
+    lat: 14.596,
+    lng: 108.295,
+    zoom: 11.5,
+    name: "Quảng Ngãi (Măng Đen · Lý Sơn)",
+    hub: "mang-den",
+  },
+  "dak-lak": {
+    lat: 12.6667,
+    lng: 108.05,
+    zoom: 11.6,
+    name: "Đắk Lắk (Buôn Ma Thuột · Tuy Hòa)",
+    hub: "buon-ma-thuot",
+  },
 };
 
 export function getDayColor(dayNumber) {
@@ -106,6 +189,12 @@ export function getDayColor(dayNumber) {
 export function formatVnd(amount) {
   const n = Math.round(Number(amount || 0));
   if (!Number.isFinite(n) || n <= 0) return "Miễn phí";
+  return `${n.toLocaleString("vi-VN")} ₫`;
+}
+
+export function formatVndAlways(amount) {
+  const n = Math.round(Number(amount || 0));
+  if (!Number.isFinite(n)) return "0 ₫";
   return `${n.toLocaleString("vi-VN")} ₫`;
 }
 
@@ -131,26 +220,51 @@ export function formatDurationMinutes(minutes) {
   return rem > 0 ? `${h}g ${rem}p` : `${h} giờ`;
 }
 
-export function createEmptyDraft(provinceSlug = "lam-dong") {
-  const preset = POPULAR_PROVINCE_CENTERS[provinceSlug] || POPULAR_PROVINCE_CENTERS["lam-dong"];
-  return {
-    id: null,
-    title: `Lịch trình ${preset.name.replace(/^(Thành phố |Tỉnh )/, "")} 2N1Đ`,
-    province_slug: provinceSlug,
-    province_name: preset.name,
-    hub_slug: preset.hub || null,
-    days_count: 2,
-    travelers_count: 2,
-    group_type: "friends",
-    budget_vnd: 5000000,
-    pace: "moderate",
-    preferences: { vibe_tags: ["food_local", "cafe_chill"], avoid_tags: [] },
-    origin_mode: "manual",
-    ai_prompt: "",
-    is_public: false,
-    shared_post_id: null,
-    items: [],
-  };
+export function toIsoDate(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function addDaysIso(isoDate, deltaDays) {
+  if (!isoDate) return null;
+  const parts = String(isoDate).split("-").map(Number);
+  if (parts.length !== 3 || parts.some((x) => !Number.isFinite(x))) return null;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  dt.setDate(dt.getDate() + Number(deltaDays || 0));
+  return toIsoDate(dt);
+}
+
+export function diffDaysInclusive(startIso, endIso) {
+  if (!startIso || !endIso) return 1;
+  const p1 = String(startIso).split("-").map(Number);
+  const p2 = String(endIso).split("-").map(Number);
+  if (p1.length !== 3 || p2.length !== 3) return 1;
+  const d1 = new Date(p1[0], p1[1] - 1, p1[2]);
+  const d2 = new Date(p2[0], p2[1] - 1, p2[2]);
+  const diff = Math.round((d2 - d1) / 86400000) + 1;
+  return Math.max(1, Math.min(14, diff));
+}
+
+export function formatDateShortVi(isoDate) {
+  if (!isoDate) return "";
+  const parts = String(isoDate).split("-");
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function formatDayLabelWithDate(startIso, dayNumber) {
+  const targetIso = startIso ? addDaysIso(startIso, Number(dayNumber || 1) - 1) : null;
+  if (!targetIso) return `Ngày ${dayNumber}`;
+  const parts = targetIso.split("-");
+  return `Ngày ${dayNumber} · ${parts[2]}/${parts[1]}`;
+}
+
+export function formatDateRangeVi(startIso, endIso, daysCount = 1) {
+  if (!startIso) return `${daysCount} ngày`;
+  const effEnd = endIso || addDaysIso(startIso, Math.max(0, Number(daysCount || 1) - 1));
+  return `${formatDateShortVi(startIso)} – ${formatDateShortVi(effEnd)}`;
 }
 
 export function computeTripTotals(items = [], travelersCount = 2) {
@@ -169,9 +283,7 @@ export function computeTripTotals(items = [], travelersCount = 2) {
     }
     totalKm += Number(item.distance_from_prev_km || 0);
     totalTravelMin += Number(item.travel_minutes_from_prev || 0);
-    if (item.service_id) {
-      stbCount += 1;
-    }
+    if (item.service_id) stbCount += 1;
   }
 
   return {
@@ -196,7 +308,9 @@ export function normalizeItemFromPoi(poi, dayNumber, sortOrder, timeSlot = "morn
           ? "18:30"
           : timeSlot === "afternoon"
             ? "14:00"
-            : "08:30",
+            : timeSlot === "stay"
+              ? "21:00"
+              : "08:30",
     duration_min: Number(poi.estimated_duration_min || poi.duration_min || 60),
     poi_id: poi.id || poi.poi_id || null,
     service_id: poi.service_id || null,
@@ -274,6 +388,7 @@ export function buildSavePayload(draft) {
     province_name: draft.province_name || "Tỉnh Lâm Đồng",
     hub_slug: draft.hub_slug || null,
     start_date: draft.start_date || null,
+    end_date: draft.end_date || null,
     days_count: Math.max(1, Number(draft.days_count || 2)),
     travelers_count: Math.max(1, Number(draft.travelers_count || 2)),
     group_type: draft.group_type || "friends",
