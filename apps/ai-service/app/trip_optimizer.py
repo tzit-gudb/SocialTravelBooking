@@ -127,23 +127,92 @@ class TripRouteOptimizer:
             k = PACE_TO_DEFAULT_STOPS.get(str(parsed_req.get("pace", "moderate")), 5)
         return list(SLOTS_BY_TARGET_COUNT[k])
 
-    def _select_stay_anchor(self, parsed_req: dict[str, Any]) -> dict[str, Any] | None:
+    def _select_stay_anchor(
+        self,
+        parsed_req: dict[str, Any],
+        live_stb_services: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
         days = max(1, int(parsed_req["days_count"]))
         nights = max(0, days - 1)
         if nights == 0:
             return None
         trav = max(1, int(parsed_req["travelers_count"]))
         rooms = max(1, math.ceil(trav / 2.0))
-        max_nightly_budget = (float(parsed_req["budget_vnd"]) * 0.38) / max(nights * rooms, 1)
+        max_nightly_budget = (float(parsed_req["budget_vnd"]) * 0.42) / max(nights * rooms, 1)
+
+        prov = str(parsed_req["province_slug"])
+        hub = parsed_req.get("hub_slug")
+        hub_center = self.ranker.hub_geo_scopes.get(hub, {}).get("center") if hub else None
+        is_family_or_co = parsed_req.get("group_type") in {"family", "company"} or (
+            "family_kid_friendly" in parsed_req.get("vibe_tags", [])
+        )
+        vibes = set(parsed_req.get("vibe_tags", []))
+        avoids = set(parsed_req.get("avoid_tags", []))
+        want_lux = "luxury_resort" in vibes or parsed_req.get("group_type") == "company"
+        want_bud = ("budget_backpack" in vibes) or ("avoid_expensive" in avoids)
+
+        # Ưu tiên tuyệt đối chỗ ở sống từ PostgreSQL SocialTravelBooking (phủ đủ 34 tỉnh/thành!)
+        live_stays = [
+            s
+            for s in (live_stb_services or [])
+            if str(s.get("sub_category") or s.get("stb_type") or "").lower() in {"hotel", "homestay"}
+            and s.get("lat") is not None
+            and s.get("lng") is not None
+            and str(s.get("province_slug") or prov) == prov
+        ]
+        if live_stays:
+            best_live: dict[str, Any] | None = None
+            best_live_sc = -1e9
+            for s in live_stays:
+                c_night = float(s.get("estimated_cost_vnd") or 0)
+                if c_night > max_nightly_budget * 1.2:
+                    continue
+                d_hub = (
+                    haversine_km_scalar(hub_center[0], hub_center[1], float(s["lat"]), float(s["lng"]))
+                    if hub_center
+                    else 0.0
+                )
+                if hub_center and d_hub > 35.0:
+                    continue
+                rating = float(s.get("rating_score") or 4.6) / 5.0
+                sc = 1.0 + 0.4 * rating - 0.03 * d_hub
+                if want_lux and c_night >= 1_200_000:
+                    sc += 0.25
+                if want_bud and c_night <= 900_000:
+                    sc += 0.25
+                if sc > best_live_sc:
+                    best_live_sc = sc
+                    best_live = s
+
+            if best_live is None:
+                best_live = min(live_stays, key=lambda x: float(x.get("estimated_cost_vnd") or 0))
+
+            c_night_int = int(max(0, round(float(best_live.get("estimated_cost_vnd") or 0))))
+            return {
+                "external_id": str(best_live.get("external_id") or f"stb:service:{best_live.get('service_id')}"),
+                "service_id": best_live.get("service_id"),
+                "source": "stb_service",
+                "name": str(best_live["name"]),
+                "address": best_live.get("address"),
+                "lat": float(best_live["lat"]),
+                "lng": float(best_live["lng"]),
+                "image_url": best_live.get("image_url"),
+                "nightly_cost_vnd": c_night_int,
+                "rooms": rooms,
+                "nights": nights,
+                "total_stay_cost_vnd": int(c_night_int * rooms * nights),
+                "price_source": "official_stb",
+                "cost_confidence": "high",
+            }
 
         hub_all = self.ranker.retrieve_candidates_for_hub(
-            parsed_req["province_slug"],
-            parsed_req.get("hub_slug"),
+            prov,
+            hub,
             activity_only=False,
             precap=0,
         )
         recs = self.ranker.records
-        is_family = parsed_req.get("group_type") == "family" or ("family_kid_friendly" in parsed_req.get("vibe_tags", []))
+        is_family = is_family_or_co
 
         stay_cands = []
         for idx in hub_all:
@@ -308,6 +377,7 @@ class TripRouteOptimizer:
         self,
         parsed_req: dict[str, Any],
         allow_budget_flex_pct: float = 0.0,
+        live_stb_services: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         t_s2_start = time.perf_counter()
         recs = self.ranker.records
@@ -322,6 +392,9 @@ class TripRouteOptimizer:
         q_avoids = set(parsed_req.get("avoid_tags", []))
         bud_per_stop = max(budget_total / max(days_count * trav * len(slot_template), 1.0), 80_000.0)
 
+        # 0. Chốt chỗ ở STB neo trung tâm TRƯỚC để gom toàn bộ các ngày xoay quanh hợp lý với chỗ ở!
+        stay_info = self._select_stay_anchor(parsed_req, live_stb_services=live_stb_services)
+
         hub_act_idxs = self.ranker.retrieve_candidates_for_hub(prov, hub, activity_only=True)
         used_province_fallback = False
         if len(hub_act_idxs) < days_count * len(slot_template):
@@ -329,6 +402,21 @@ class TripRouteOptimizer:
             used_province_fallback = True
         if len(hub_act_idxs) == 0:
             raise ValueError(f"Không tìm thấy địa điểm du lịch nào cho tỉnh '{prov}'.")
+
+        # Lọc bán kính hợp lý quanh chỗ ở (tránh Ngày 2, Ngày 3 chạy quá xa chỗ ở STB!)
+        if stay_info is not None:
+            stay_max_km = 14.0 if "avoid_far_travel" in q_avoids else 22.0
+            near_stay = np.array(
+                [
+                    int(i)
+                    for i in hub_act_idxs
+                    if haversine_km_scalar(stay_info["lat"], stay_info["lng"], recs[int(i)]["lat"], recs[int(i)]["lng"])
+                    <= stay_max_km
+                ],
+                dtype=int,
+            )
+            if len(near_stay) >= days_count * len(slot_template) * 2:
+                hub_act_idxs = near_stay
 
         safe_idxs = np.array(
             [
@@ -354,7 +442,6 @@ class TripRouteOptimizer:
 
         # --- AI #3 TOPTW-B Optimizer ---
         t_opt_start = time.perf_counter()
-        stay_info = self._select_stay_anchor(parsed_req)
         if stay_info is not None:
             center_lat, center_lng = stay_info["lat"], stay_info["lng"]
         elif hub and hub in self.ranker.hub_geo_scopes:
@@ -434,11 +521,12 @@ class TripRouteOptimizer:
                 if max_cost_person is not None and r["pred_cost_vnd"] > max_cost_person:
                     continue
                 d_km = haversine_km_scalar(ref_lat, ref_lng, r["lat"], r["lng"])
+                d_stay = haversine_km_scalar(center_lat, center_lng, r["lat"], r["lng"])
                 oh_pen = 0.0
                 oh = parse_opening_hours_window(r["opening_hours_raw"])
                 if oh is not None and not (oh[0] <= slot_mid <= oh[1] - 30):
                     oh_pen = -3.0
-                util = sc - 0.14 * d_km - 0.08 * (r["pred_cost_vnd"] / max(bud_per_stop, 80_000.0)) + oh_pen
+                util = sc - 0.14 * d_km - 0.07 * d_stay - 0.08 * (r["pred_cost_vnd"] / max(bud_per_stop, 80_000.0)) + oh_pen
                 if util > best_u:
                     best_u = util
                     best_i = p_idx

@@ -85,8 +85,10 @@ class TripOverrides(BaseModel):
 
 
 class TripGenerateRequest(BaseModel):
+    mode: str = Field(default="auto", description="'form' (skip NLU, use structured overrides) | 'prompt' | 'auto'")
     prompt: str | None = Field(default=None, max_length=1000)
     overrides: TripOverrides | None = None
+    live_stb_services: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TripAlternativesRequest(BaseModel):
@@ -171,7 +173,12 @@ def trip_generate(payload: TripGenerateRequest):
         raise HTTPException(status_code=503, detail=trip_load_error or "Trip Planner models are not loaded.")
     try:
         ov = payload.overrides.model_dump(exclude_none=True) if payload.overrides else None
-        return trip_engine.generate(prompt=payload.prompt, overrides=ov)
+        return trip_engine.generate(
+            prompt=payload.prompt,
+            overrides=ov,
+            mode=payload.mode,
+            live_stb_services=payload.live_stb_services,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

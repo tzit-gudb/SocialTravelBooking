@@ -26,10 +26,13 @@ class TripPlannerEngine:
         self,
         prompt: str | None = None,
         overrides: dict[str, Any] | None = None,
+        mode: str = "auto",
+        live_stb_services: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
         ov = overrides or {}
-        if prompt and str(prompt).strip():
+        use_prompt_nlu = (mode != "form") and bool(prompt and str(prompt).strip())
+        if use_prompt_nlu:
             parsed = self.nlu.parse(str(prompt).strip())
             ai1_ms = parsed["latency_breakdown_ms"]["total_ms"]
         else:
@@ -38,9 +41,10 @@ class TripPlannerEngine:
             days = int(ov.get("days_count") or 2)
             trav = int(ov.get("travelers_count") or 2)
             budget = int(ov.get("budget_vnd") or (days * trav * 1_500_000))
+            vibes_init = list(ov.get("vibe_tags") or ["food_local", "photo_checkin"])
             parsed = {
-                "raw_query": "",
-                "clean_query": f"du lich {prov.replace('-', ' ')} {days} ngay {trav} nguoi",
+                "raw_query": str(prompt or ""),
+                "clean_query": f"du lich {prov.replace('-', ' ')} {days} ngay {trav} nguoi {' '.join(vibes_init)}",
                 "province_slug": prov,
                 "province_name": self.nlu.province_names.get(prov, prov),
                 "hub_slug": hub,
@@ -52,10 +56,10 @@ class TripPlannerEngine:
                 "max_pois_per_day": ov.get("max_pois_per_day"),
                 "group_type": str(ov.get("group_type") or "friends"),
                 "pace": str(ov.get("pace") or "moderate"),
-                "vibe_tags": list(ov.get("vibe_tags") or ["food_local", "photo_checkin"]),
+                "vibe_tags": vibes_init,
                 "avoid_tags": list(ov.get("avoid_tags") or []),
                 "raw_spans": {},
-                "model_variant": self.nlu.cfg.get("selected_variant", "teacher_12L"),
+                "model_variant": "structured_form" if mode == "form" else self.nlu.cfg.get("selected_variant", "teacher_12L"),
                 "latency_breakdown_ms": {"total_ms": 0.0},
             }
             ai1_ms = 0.0
@@ -89,7 +93,11 @@ class TripPlannerEngine:
             parsed["avoid_tags"] = list(ov["avoid_tags"])
 
         allow_flex = float(ov.get("budget_flex_pct") or 0.0)
-        result = self.optimizer.build_toptw_itinerary(parsed, allow_budget_flex_pct=allow_flex)
+        result = self.optimizer.build_toptw_itinerary(
+            parsed,
+            allow_budget_flex_pct=allow_flex,
+            live_stb_services=live_stb_services,
+        )
         result["latency_breakdown_ms"]["ai1_nlu_ms"] = round(ai1_ms, 2)
         result["latency_breakdown_ms"]["total_e2e_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         return result
