@@ -1,0 +1,270 @@
+{
+  "version": "2025.202.qh15-v1",
+  "legal_basis": "Nghị quyết 202/2025/QH15 về sắp xếp đơn vị hành chính cấp tỉnh (34 tỉnh/thành phố trực thuộc Trung ương từ 63 đơn vị cũ)",
+  "provinces_34": [
+    {
+      "slug": "ha-noi",
+      "name": "Thành phố Hà Nội",
+      "merged_from": ["Hà Nội"],
+      "aliases": ["ha noi", "hanoi", "ha tay"]
+    },
+    {
+      "slug": "hue",
+      "name": "Thành phố Huế",
+      "merged_from": ["Thừa Thiên Huế"],
+      "aliases": ["hue", "thua thien hue", "thua thien"]
+    },
+    {
+      "slug": "hai-phong",
+      "name": "Thành phố Hải Phòng",
+      "merged_from": ["Hải Phòng", "Hải Dương"],
+      "aliases": ["hai phong", "haiphong", "hai duong"]
+    },
+    {
+      "slug": "da-nang",
+      "name": "Thành phố Đà Nẵng",
+      "merged_from": ["Đà Nẵng", "Quảng Nam"],
+      "aliases": ["da nang", "danang", "quang nam"]
+    },
+    {
+      "slug": "tp-ho-chi-minh",
+      "name": "Thành phố Hồ Chí Minh",
+      "merged_from": ["TP. Hồ Chí Minh", "Bình Dương", "Bà Rịa - Vũng Tàu"],
+      "aliases": [
+        "ho chi minh",
+        "hcm",
+        "tphcm",
+        "sai gon",
+        "saigon",
+        "binh duong",
+        "ba ria vung tau",
+        "ba ria",
+        "vung tau",
+        "brvt"
+      ]
+    },
+    {
+      "slug": "can-tho",
+      "name": "Thành phố Cần Thơ",
+      "merged_from": ["Cần Thơ", "Hậu Giang", "Sóc Trăng"],
+      "aliases": ["can tho", "cantho", "hau giang", "soc trang"]
+    },
+    {
+      "slug": "quang-ninh",
+      "name": "Tỉnh Quảng Ninh",
+      "merged_from": ["Quảng Ninh"],
+      "aliases": ["quang ninh"]
+    },
+    {
+      "slug": "cao-bang",
+      "name": "Tỉnh Cao Bằng",
+      "merged_from": ["Cao Bằng"],
+      "aliases": ["cao bang"]
+    },
+    {
+      "slug": "lang-son",
+      "name": "Tỉnh Lạng Sơn",
+      "merged_from": ["Lạng Sơn"],
+      "aliases": ["lang son"]
+    },
+    {
+      "slug": "lai-chau",
+      "name": "Tỉnh Lai Châu",
+      "merged_from": ["Lai Châu"],
+      "aliases": ["lai chau"]
+    },
+    {
+      "slug": "dien-bien",
+      "name": "Tỉnh Điện Biên",
+      "merged_from": ["Điện Biên"],
+      "aliases": ["dien bien"]
+    },
+    { "slug": "son-la", "name": "Tỉnh Sơn La", "merged_from": ["Sơn La"], "aliases": ["son la"] },
+    {
+      "slug": "thanh-hoa",
+      "name": "Tỉnh Thanh Hóa",
+      "merged_from": ["Thanh Hóa"],
+      "aliases": ["thanh hoa"]
+    },
+    {
+      "slug": "nghe-an",
+      "name": "Tỉnh Nghệ An",
+      "merged_from": ["Nghệ An"],
+      "aliases": ["nghe an"]
+    },
+    {
+      "slug": "ha-tinh",
+      "name": "Tỉnh Hà Tĩnh",
+      "merged_from": ["Hà Tĩnh"],
+      "aliases": ["ha tinh"]
+    },
+    {
+      "slug": "tuyen-quang",
+      "name": "Tỉnh Tuyên Quang",
+      "merged_from": ["Tuyên Quang", "Hà Giang"],
+      "aliases": ["tuyen quang", "ha giang"]
+    },
+    {
+      "slug": "lao-cai",
+      "name": "Tỉnh Lào Cai",
+      "merged_from": ["Lào Cai", "Yên Bái"],
+      "aliases": ["lao cai", "yen bai"]
+    },
+    {
+      "slug": "thai-nguyen",
+      "name": "Tỉnh Thái Nguyên",
+      "merged_from": ["Thái Nguyên", "Bắc Kạn"],
+      "aliases": ["thai nguyen", "bac kan", "bac can"]
+    },
+    {
+      "slug": "phu-tho",
+      "name": "Tỉnh Phú Thọ",
+      "merged_from": ["Phú Thọ", "Vĩnh Phúc", "Hòa Bình"],
+      "aliases": ["phu tho", "vinh phuc", "hoa binh"]
+    },
+    {
+      "slug": "bac-ninh",
+      "name": "Tỉnh Bắc Ninh",
+      "merged_from": ["Bắc Ninh", "Bắc Giang"],
+      "aliases": ["bac ninh", "bac giang"]
+    },
+    {
+      "slug": "hung-yen",
+      "name": "Tỉnh Hưng Yên",
+      "merged_from": ["Hưng Yên", "Thái Bình"],
+      "aliases": ["hung yen", "thai binh"]
+    },
+    {
+      "slug": "ninh-binh",
+      "name": "Tỉnh Ninh Bình",
+      "merged_from": ["Ninh Bình", "Hà Nam", "Nam Định"],
+      "aliases": ["ninh binh", "ha nam", "nam dinh"]
+    },
+    {
+      "slug": "quang-tri",
+      "name": "Tỉnh Quảng Trị",
+      "merged_from": ["Quảng Trị", "Quảng Bình"],
+      "aliases": ["quang tri", "quang binh"]
+    },
+    {
+      "slug": "quang-ngai",
+      "name": "Tỉnh Quảng Ngãi",
+      "merged_from": ["Quảng Ngãi", "Kon Tum"],
+      "aliases": ["quang ngai", "kon tum", "kontum"]
+    },
+    {
+      "slug": "khanh-hoa",
+      "name": "Tỉnh Khánh Hòa",
+      "merged_from": ["Khánh Hòa", "Ninh Thuận"],
+      "aliases": ["khanh hoa", "ninh thuan"]
+    },
+    {
+      "slug": "dak-lak",
+      "name": "Tỉnh Đắk Lắk",
+      "merged_from": ["Đắk Lắk", "Phú Yên"],
+      "aliases": ["dak lak", "dac lac", "phu yen"]
+    },
+    {
+      "slug": "lam-dong",
+      "name": "Tỉnh Lâm Đồng",
+      "merged_from": ["Lâm Đồng", "Bình Thuận", "Đắk Nông"],
+      "aliases": ["lam dong", "binh thuan", "dak nong", "dac nong"]
+    },
+    {
+      "slug": "gia-lai",
+      "name": "Tỉnh Gia Lai",
+      "merged_from": ["Gia Lai", "Bình Định"],
+      "aliases": ["gia lai", "binh dinh"]
+    },
+    {
+      "slug": "dong-nai",
+      "name": "Tỉnh Đồng Nai",
+      "merged_from": ["Đồng Nai", "Bình Phước"],
+      "aliases": ["dong nai", "binh phuoc"]
+    },
+    {
+      "slug": "tay-ninh",
+      "name": "Tỉnh Tây Ninh",
+      "merged_from": ["Tây Ninh", "Long An"],
+      "aliases": ["tay ninh", "long an"]
+    },
+    {
+      "slug": "vinh-long",
+      "name": "Tỉnh Vĩnh Long",
+      "merged_from": ["Vĩnh Long", "Bến Tre", "Trà Vinh"],
+      "aliases": ["vinh long", "ben tre", "tra vinh"]
+    },
+    {
+      "slug": "dong-thap",
+      "name": "Tỉnh Đồng Tháp",
+      "merged_from": ["Đồng Tháp", "Tiền Giang"],
+      "aliases": ["dong thap", "tien giang"]
+    },
+    {
+      "slug": "an-giang",
+      "name": "Tỉnh An Giang",
+      "merged_from": ["An Giang", "Kiên Giang"],
+      "aliases": ["an giang", "kien giang"]
+    },
+    {
+      "slug": "ca-mau",
+      "name": "Tỉnh Cà Mau",
+      "merged_from": ["Cà Mau", "Bạc Liêu"],
+      "aliases": ["ca mau", "bac lieu"]
+    }
+  ],
+  "key_hubs": [
+    {
+      "hub_slug": "quy-nhon-ky-co",
+      "province_slug": "gia-lai",
+      "note": "Bình Định hợp nhất vào Gia Lai"
+    },
+    {
+      "hub_slug": "mang-den",
+      "province_slug": "quang-ngai",
+      "note": "Kon Tum hợp nhất vào Quảng Ngãi"
+    },
+    {
+      "hub_slug": "tuy-hoa-ganh-da-dia",
+      "province_slug": "dak-lak",
+      "note": "Phú Yên hợp nhất vào Đắk Lắk"
+    },
+    {
+      "hub_slug": "ta-dung",
+      "province_slug": "lam-dong",
+      "note": "Đắk Nông hợp nhất vào Lâm Đồng"
+    },
+    {
+      "hub_slug": "nha-trang",
+      "province_slug": "khanh-hoa",
+      "note": "Khánh Hòa hợp nhất Ninh Thuận"
+    },
+    {
+      "hub_slug": "vinh-hy",
+      "province_slug": "khanh-hoa",
+      "note": "Ninh Thuận hợp nhất vào Khánh Hòa"
+    },
+    {
+      "hub_slug": "da-lat",
+      "province_slug": "lam-dong",
+      "note": "Lâm Đồng hợp nhất Bình Thuận & Đắk Nông"
+    },
+    {
+      "hub_slug": "mui-ne-phan-thiet",
+      "province_slug": "lam-dong",
+      "note": "Bình Thuận hợp nhất vào Lâm Đồng"
+    },
+    { "hub_slug": "hoi-an", "province_slug": "da-nang", "note": "Quảng Nam hợp nhất vào Đà Nẵng" },
+    {
+      "hub_slug": "phu-quoc",
+      "province_slug": "an-giang",
+      "note": "Kiên Giang hợp nhất vào An Giang"
+    },
+    { "hub_slug": "sa-pa", "province_slug": "lao-cai", "note": "Lào Cai hợp nhất Yên Bái" },
+    {
+      "hub_slug": "vung-tau",
+      "province_slug": "tp-ho-chi-minh",
+      "note": "Bà Rịa - Vũng Tàu hợp nhất vào TP.HCM"
+    }
+  ]
+}

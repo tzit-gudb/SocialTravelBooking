@@ -1,0 +1,349 @@
+{
+  "generated_at_utc": "2026-12-13T12:18:40.909974+00:00",
+  "target_url": "http://127.0.0.1:8001",
+  "host_environment": {
+    "platform": "Windows-10-10.0.19045-SP0",
+    "processor": "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel",
+    "logical_cpus": 8
+  },
+  "service_health": {
+    "status": "ok",
+    "architecture": "PA1_Decoupled_4A_ABSA_Ensemble_Plus_5A_ViSoBERT_Moderation",
+    "absa_checkpoint_source": "stage6_production",
+    "models": [
+      "absa_bamibert_4a_int8.onnx",
+      "absa_visobert_4a_int8.onnx",
+      "moderation_visobert_5a_int8.onnx"
+    ],
+    "thresholds": {
+      "t_flag_social": 0.34,
+      "t_flag_review": 0.42,
+      "t_hide_toxic": 0.75,
+      "t_hide_hate": 0.55
+    },
+    "trip_planner": {
+      "ready": true,
+      "error": null,
+      "nlu_model": "trip_nlu_int8.onnx",
+      "nlu_variant": "teacher_12L",
+      "ranker_model": "poi_ranker_catboost.cbm",
+      "poi_count_loaded": 49207,
+      "candidate_precap": 500,
+      "ort_intra_threads": 4
+    }
+  },
+  "ai1_nlu_benchmarks": {
+    "idle_c1": {
+      "concurrency": 1,
+      "requests": 60,
+      "throughput_rps": 13.35,
+      "e2e_http_ms": {
+        "n": 60,
+        "mean_ms": 74.83,
+        "p50_ms": 74.45,
+        "p95_ms": 112.87,
+        "p99_ms": 119.6,
+        "min_ms": 49.64,
+        "max_ms": 124.83
+      },
+      "server_nlu_total_ms": {
+        "n": 60,
+        "mean_ms": 69.21,
+        "p50_ms": 68.38,
+        "p95_ms": 95.23,
+        "p99_ms": 111.87,
+        "min_ms": 46.22,
+        "max_ms": 118.18
+      },
+      "breakdown_ms": {
+        "preprocess_ms": {
+          "n": 60,
+          "mean_ms": 0.05,
+          "p50_ms": 0.05,
+          "p95_ms": 0.07,
+          "p99_ms": 0.09,
+          "min_ms": 0.04,
+          "max_ms": 0.14
+        },
+        "pyvi_tokenize_ms": {
+          "n": 60,
+          "mean_ms": 0.37,
+          "p50_ms": 0.36,
+          "p95_ms": 0.62,
+          "p99_ms": 0.73,
+          "min_ms": 0.23,
+          "max_ms": 0.77
+        },
+        "hf_tokenize_ms": {
+          "n": 60,
+          "mean_ms": 0.44,
+          "p50_ms": 0.39,
+          "p95_ms": 0.69,
+          "p99_ms": 0.96,
+          "min_ms": 0.26,
+          "max_ms": 1.65
+        },
+        "ort_session_ms": {
+          "n": 60,
+          "mean_ms": 67.72,
+          "p50_ms": 67.14,
+          "p95_ms": 93.72,
+          "p99_ms": 109.44,
+          "min_ms": 44.75,
+          "max_ms": 115.27
+        }
+      }
+    },
+    "load_c4": {
+      "concurrency": 4,
+      "requests": 60,
+      "throughput_rps": 16.18,
+      "e2e_http_ms": {
+        "n": 60,
+        "mean_ms": 245.66,
+        "p50_ms": 240.53,
+        "p95_ms": 356.15,
+        "p99_ms": 429.98,
+        "min_ms": 172.44,
+        "max_ms": 438.83
+      },
+      "server_nlu_total_ms": {
+        "n": 60,
+        "mean_ms": 235.92,
+        "p50_ms": 229.78,
+        "p95_ms": 336.52,
+        "p99_ms": 421.56,
+        "min_ms": 166.84,
+        "max_ms": 429.52
+      },
+      "breakdown_ms": {
+        "preprocess_ms": {
+          "n": 60,
+          "mean_ms": 0.07,
+          "p50_ms": 0.07,
+          "p95_ms": 0.11,
+          "p99_ms": 0.13,
+          "min_ms": 0.03,
+          "max_ms": 0.19
+        },
+        "pyvi_tokenize_ms": {
+          "n": 60,
+          "mean_ms": 0.57,
+          "p50_ms": 0.54,
+          "p95_ms": 1.02,
+          "p99_ms": 1.09,
+          "min_ms": 0.23,
+          "max_ms": 2.07
+        },
+        "hf_tokenize_ms": {
+          "n": 60,
+          "mean_ms": 0.62,
+          "p50_ms": 0.62,
+          "p95_ms": 0.86,
+          "p99_ms": 1.11,
+          "min_ms": 0.26,
+          "max_ms": 1.18
+        },
+        "ort_session_ms": {
+          "n": 60,
+          "mean_ms": 233.55,
+          "p50_ms": 226.98,
+          "p95_ms": 334.53,
+          "p99_ms": 418.79,
+          "min_ms": 165.13,
+          "max_ms": 427.05
+        }
+      }
+    },
+    "load_c8": {
+      "concurrency": 8,
+      "requests": 60,
+      "throughput_rps": 13.68,
+      "e2e_http_ms": {
+        "n": 60,
+        "mean_ms": 566.92,
+        "p50_ms": 521.59,
+        "p95_ms": 855.14,
+        "p99_ms": 890.87,
+        "min_ms": 359.42,
+        "max_ms": 972.7
+      },
+      "server_nlu_total_ms": {
+        "n": 60,
+        "mean_ms": 543.47,
+        "p50_ms": 508.2,
+        "p95_ms": 803.29,
+        "p99_ms": 819.0,
+        "min_ms": 351.6,
+        "max_ms": 918.16
+      },
+      "breakdown_ms": {
+        "preprocess_ms": {
+          "n": 60,
+          "mean_ms": 0.62,
+          "p50_ms": 0.08,
+          "p95_ms": 0.29,
+          "p99_ms": 1.69,
+          "min_ms": 0.05,
+          "max_ms": 28.98
+        },
+        "pyvi_tokenize_ms": {
+          "n": 60,
+          "mean_ms": 0.75,
+          "p50_ms": 0.6,
+          "p95_ms": 1.32,
+          "p99_ms": 2.3,
+          "min_ms": 0.41,
+          "max_ms": 4.96
+        },
+        "hf_tokenize_ms": {
+          "n": 60,
+          "mean_ms": 2.56,
+          "p50_ms": 0.7,
+          "p95_ms": 4.87,
+          "p99_ms": 7.6,
+          "min_ms": 0.48,
+          "max_ms": 83.57
+        },
+        "ort_session_ms": {
+          "n": 60,
+          "mean_ms": 537.15,
+          "p50_ms": 503.01,
+          "p95_ms": 800.79,
+          "p99_ms": 816.65,
+          "min_ms": 348.8,
+          "max_ms": 914.73
+        }
+      }
+    }
+  },
+  "full_trip_generate_benchmarks": {
+    "idle_c1": {
+      "concurrency": 1,
+      "requests": 24,
+      "throughput_rps": 7.43,
+      "budget_compliant_rate_pct": 100.0,
+      "e2e_http_ms": {
+        "n": 24,
+        "mean_ms": 134.42,
+        "p50_ms": 131.9,
+        "p95_ms": 178.37,
+        "p99_ms": 195.18,
+        "min_ms": 112.04,
+        "max_ms": 195.18
+      },
+      "server_total_ms": {
+        "n": 24,
+        "mean_ms": 126.02,
+        "p50_ms": 124.9,
+        "p95_ms": 149.43,
+        "p99_ms": 188.12,
+        "min_ms": 106.46,
+        "max_ms": 188.12
+      },
+      "breakdown_ms": {
+        "ai1_nlu_ms": {
+          "n": 24,
+          "mean_ms": 86.11,
+          "p50_ms": 85.61,
+          "p95_ms": 98.01,
+          "p99_ms": 129.99,
+          "min_ms": 68.4,
+          "max_ms": 129.99
+        },
+        "ai2_hub_retrieval_and_scoring_ms": {
+          "n": 24,
+          "mean_ms": 29.43,
+          "p50_ms": 29.89,
+          "p95_ms": 39.35,
+          "p99_ms": 41.47,
+          "min_ms": 21.07,
+          "max_ms": 41.47
+        },
+        "ai3_toptw_optimizer_ms": {
+          "n": 24,
+          "mean_ms": 10.3,
+          "p50_ms": 9.52,
+          "p95_ms": 16.43,
+          "p99_ms": 16.92,
+          "min_ms": 6.79,
+          "max_ms": 16.92
+        }
+      }
+    },
+    "load_c4": {
+      "concurrency": 4,
+      "requests": 24,
+      "throughput_rps": 12.96,
+      "budget_compliant_rate_pct": 100.0,
+      "e2e_http_ms": {
+        "n": 24,
+        "mean_ms": 294.99,
+        "p50_ms": 286.01,
+        "p95_ms": 391.49,
+        "p99_ms": 419.08,
+        "min_ms": 227.18,
+        "max_ms": 419.08
+      },
+      "server_total_ms": {
+        "n": 24,
+        "mean_ms": 280.21,
+        "p50_ms": 273.12,
+        "p95_ms": 382.81,
+        "p99_ms": 407.71,
+        "min_ms": 214.45,
+        "max_ms": 407.71
+      },
+      "breakdown_ms": {
+        "ai1_nlu_ms": {
+          "n": 24,
+          "mean_ms": 189.03,
+          "p50_ms": 194.43,
+          "p95_ms": 213.71,
+          "p99_ms": 221.58,
+          "min_ms": 149.78,
+          "max_ms": 221.58
+        },
+        "ai2_hub_retrieval_and_scoring_ms": {
+          "n": 24,
+          "mean_ms": 65.46,
+          "p50_ms": 57.43,
+          "p95_ms": 132.03,
+          "p99_ms": 171.14,
+          "min_ms": 34.9,
+          "max_ms": 171.14
+        },
+        "ai3_toptw_optimizer_ms": {
+          "n": 24,
+          "mean_ms": 25.46,
+          "p50_ms": 22.53,
+          "p95_ms": 42.11,
+          "p99_ms": 86.81,
+          "min_ms": 8.62,
+          "max_ms": 86.81
+        }
+      }
+    }
+  },
+  "suggest_alternatives_benchmark": {
+    "runs": 20,
+    "e2e_http_ms": {
+      "n": 20,
+      "mean_ms": 18.04,
+      "p50_ms": 14.97,
+      "p95_ms": 34.16,
+      "p99_ms": 54.56,
+      "min_ms": 13.68,
+      "max_ms": 54.56
+    },
+    "server_ms": {
+      "n": 20,
+      "mean_ms": 10.82,
+      "p50_ms": 10.62,
+      "p95_ms": 12.89,
+      "p99_ms": 14.64,
+      "min_ms": 9.17,
+      "max_ms": 14.64
+    }
+  }
+}
