@@ -21,8 +21,7 @@ if (typeof window !== "undefined" && typeof maplibregl?.setWorkerUrl === "functi
 }
 
 /**
- * Tinh chỉnh bảng màu vector OpenFreeMap Positron cho hài hòa tuyệt đối với Design System SocialTravelBooking
- * (nền sáng sạch, nước biển xanh trời dịu, công viên xanh ngọc nhẹ, làm nổi bật tuyến đường & điểm đến).
+ * Tinh chỉnh bảng màu vector OpenFreeMap Positron cho hài hòa tuyệt đối với Design System SocialTravelBooking.
  */
 function applyBrandMapTheme(map) {
   try {
@@ -62,6 +61,7 @@ export default function TripMapCanvas({
   items = [],
   explorePois = [],
   selectedStopKey = null,
+  focusCoord = null,
   pinModeActive = false,
   onTogglePinMode,
   onSelectStop,
@@ -72,6 +72,7 @@ export default function TripMapCanvas({
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
+  const styleReadyRef = useRef(false);
   const markersRef = useRef([]);
   const pinModeRef = useRef(pinModeActive);
   const onPickRef = useRef(onMapPickCoord);
@@ -79,7 +80,9 @@ export default function TripMapCanvas({
   const onExploreRef = useRef(onSelectExplorePoi);
   const onFeatureRef = useRef(onClickMapFeature);
   const exploreMapRef = useRef(new Map());
+  const latestExploreFcRef = useRef({ type: "FeatureCollection", features: [] });
   const lastFittedSignatureRef = useRef("");
+  const lastFlownProvinceRef = useRef(provinceSlug);
   const [mapError, setMapError] = useState(null);
 
   pinModeRef.current = pinModeActive;
@@ -87,6 +90,105 @@ export default function TripMapCanvas({
   onBoundsRef.current = onBoundsChange;
   onExploreRef.current = onSelectExplorePoi;
   onFeatureRef.current = onClickMapFeature;
+
+  const ensureExploreLayers = (map) => {
+    const fc = latestExploreFcRef.current;
+    const existing = map.getSource("stb-explore-pois");
+    if (existing) {
+      existing.setData(fc);
+      return;
+    }
+
+    map.addSource("stb-explore-pois", {
+      type: "geojson",
+      data: fc,
+      cluster: true,
+      clusterMaxZoom: 13,
+      clusterRadius: 38,
+    });
+
+    // 1. Vòng tròn cụm (Cluster) khi thu nhỏ bản đồ
+    map.addLayer({
+      id: "stb-explore-clusters",
+      type: "circle",
+      source: "stb-explore-pois",
+      filter: ["has", "point_count"],
+      paint: {
+        "circle-color": ["step", ["get", "point_count"], "#38BDF8", 15, "#0284C7", 60, "#0369A1"],
+        "circle-radius": ["step", ["get", "point_count"], 16, 15, 20, 60, 24],
+        "circle-stroke-width": 2.5,
+        "circle-stroke-color": "#FFFFFF",
+        "circle-opacity": 0.92,
+      },
+    });
+
+    // 2. Số lượng địa điểm trong từng cụm
+    map.addLayer({
+      id: "stb-explore-cluster-count",
+      type: "symbol",
+      source: "stb-explore-pois",
+      filter: ["has", "point_count"],
+      layout: {
+        "text-field": ["get", "point_count_abbreviated"],
+        "text-size": 12,
+        "text-font": ["Noto Sans Bold"],
+      },
+      paint: {
+        "text-color": "#FFFFFF",
+      },
+    });
+
+    // 3. Điểm POI riêng lẻ tương tác trực tiếp (tất cả dữ liệu trong vùng bản đồ)
+    map.addLayer({
+      id: "stb-explore-pois-circle",
+      type: "circle",
+      source: "stb-explore-pois",
+      filter: ["!", ["has", "point_count"]],
+      paint: {
+        "circle-radius": ["case", ["==", ["get", "isStb"], 1], 8.5, 6.2],
+        "circle-color": ["get", "color"],
+        "circle-stroke-width": ["case", ["==", ["get", "isStb"], 1], 2.5, 1.8],
+        "circle-stroke-color": "#FFFFFF",
+        "circle-opacity": 0.95,
+      },
+    });
+
+    // 4. Nhãn tên địa điểm (tự ẩn nếu trùng đè để bản đồ luôn thoáng sạch)
+    map.addLayer({
+      id: "stb-explore-pois-label",
+      type: "symbol",
+      source: "stb-explore-pois",
+      filter: ["!", ["has", "point_count"]],
+      minzoom: 12.2,
+      layout: {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": 11,
+        "text-offset": [0, 1.25],
+        "text-anchor": "top",
+        "text-max-width": 12,
+        "text-allow-overlap": false,
+      },
+      paint: {
+        "text-color": "#0F172A",
+        "text-halo-color": "#FFFFFF",
+        "text-halo-width": 1.8,
+      },
+    });
+
+    const setPointer = () => {
+      if (!pinModeRef.current) map.getCanvas().style.cursor = "pointer";
+    };
+    const clearPointer = () => {
+      if (!pinModeRef.current) map.getCanvas().style.cursor = "";
+    };
+    map.on("mouseenter", "stb-explore-clusters", setPointer);
+    map.on("mouseleave", "stb-explore-clusters", clearPointer);
+    map.on("mouseenter", "stb-explore-pois-circle", setPointer);
+    map.on("mouseleave", "stb-explore-pois-circle", clearPointer);
+    map.on("mouseenter", "stb-explore-pois-label", setPointer);
+    map.on("mouseleave", "stb-explore-pois-label", clearPointer);
+  };
 
   // Khởi tạo MapLibre GL JS 1 lần
   useEffect(() => {
@@ -132,11 +234,14 @@ export default function TripMapCanvas({
         minLng: b.getWest(),
         maxLat: b.getNorth(),
         maxLng: b.getEast(),
+        zoom: Number(map.getZoom().toFixed(2)),
       });
     };
 
     map.on("load", () => {
+      styleReadyRef.current = true;
       applyBrandMapTheme(map);
+      ensureExploreLayers(map);
       emitBounds();
     });
     map.on("moveend", emitBounds);
@@ -154,7 +259,37 @@ export default function TripMapCanvas({
         return;
       }
 
-      // 2. Kiểm tra chạm trực tiếp vào lớp chấm POI `vietnam_pois`
+      // 2. Chạm vào cụm Cluster -> tự động phóng to để mở tất cả địa điểm bên trong
+      if (map.getLayer("stb-explore-clusters")) {
+        const clusters = map.queryRenderedFeatures(ev.point, {
+          layers: ["stb-explore-clusters"],
+        });
+        if (clusters.length > 0) {
+          const clusterId = clusters[0].properties?.cluster_id;
+          const clusterCoords = clusters[0].geometry?.coordinates;
+          const src = map.getSource("stb-explore-pois");
+          if (src && clusterId !== undefined && clusterCoords) {
+            Promise.resolve(src.getClusterExpansionZoom(clusterId))
+              .then((zoom) => {
+                map.easeTo({
+                  center: clusterCoords,
+                  zoom: Math.min(16, Number(zoom || 13.5) + 0.6),
+                  duration: 420,
+                });
+              })
+              .catch(() => {
+                map.easeTo({
+                  center: clusterCoords,
+                  zoom: Math.min(16, map.getZoom() + 2),
+                  duration: 400,
+                });
+              });
+          }
+          return;
+        }
+      }
+
+      // 3. Chạm trực tiếp vào chấm hoặc tên POI trong tập dữ liệu `vietnam_pois`
       if (map.getLayer("stb-explore-pois-circle")) {
         const hitPois = map.queryRenderedFeatures(ev.point, {
           layers: ["stb-explore-pois-circle", "stb-explore-pois-label"],
@@ -169,7 +304,7 @@ export default function TripMapCanvas({
         }
       }
 
-      // 3. Kiểm tra chạm vào nhãn địa danh gốc trên bản đồ vector OpenFreeMap
+      // 4. Chạm vào nhãn địa danh gốc trên bản đồ vector OpenFreeMap
       const rendered = map.queryRenderedFeatures(ev.point);
       const namedFeature = rendered.find(
         (f) =>
@@ -190,6 +325,7 @@ export default function TripMapCanvas({
 
     mapRef.current = map;
     return () => {
+      styleReadyRef.current = false;
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       map.remove();
@@ -206,21 +342,33 @@ export default function TripMapCanvas({
     }
   }, [pinModeActive]);
 
-  // Bay tới tâm tỉnh nếu chưa có điểm dừng
+  // Bay tới tọa độ cụ thể khi người dùng chọn 1 địa điểm từ kết quả tìm kiếm
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || items.length > 0) return;
+    if (!map || !focusCoord) return;
+    const lat = Number(focusCoord.lat);
+    const lng = Number(focusCoord.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    map.flyTo({
+      center: [lng, lat],
+      zoom: Math.max(map.getZoom(), focusCoord.zoom || 14.5),
+      duration: 500,
+    });
+  }, [focusCoord]);
+
+  // Bay tới tâm tỉnh chỉ khi người dùng đổi tỉnh và lịch trình chưa có điểm
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || items.length > 0 || lastFlownProvinceRef.current === provinceSlug) return;
+    lastFlownProvinceRef.current = provinceSlug;
     const preset = POPULAR_PROVINCE_CENTERS[provinceSlug];
     if (preset) {
       map.flyTo({ center: [preset.lng, preset.lat], zoom: preset.zoom || 12.0, duration: 550 });
     }
   }, [provinceSlug, items.length]);
 
-  // Cập nhật lớp POI tương tác trực tiếp trên bản đồ (`vietnam_pois` theo vùng đang xem)
+  // Cập nhật lớp WebGL Clustering & POI tương tác trực tiếp trên bản đồ
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
     const lookup = new Map();
     const features = [];
     (explorePois || []).forEach((p) => {
@@ -243,57 +391,12 @@ export default function TripMapCanvas({
       });
     });
     exploreMapRef.current = lookup;
+    latestExploreFcRef.current = { type: "FeatureCollection", features };
 
-    const syncExploreLayer = () => {
-      const fc = { type: "FeatureCollection", features };
-      const existing = map.getSource("stb-explore-pois");
-      if (existing) {
-        existing.setData(fc);
-        return;
-      }
-      map.addSource("stb-explore-pois", { type: "geojson", data: fc });
-      map.addLayer({
-        id: "stb-explore-pois-circle",
-        type: "circle",
-        source: "stb-explore-pois",
-        paint: {
-          "circle-radius": ["case", ["==", ["get", "isStb"], 1], 8, 6.5],
-          "circle-color": ["get", "color"],
-          "circle-stroke-width": 2,
-          "circle-stroke-color": "#FFFFFF",
-          "circle-opacity": 0.92,
-        },
-      });
-      map.addLayer({
-        id: "stb-explore-pois-label",
-        type: "symbol",
-        source: "stb-explore-pois",
-        minzoom: 12.3,
-        layout: {
-          "text-field": ["get", "name"],
-          "text-size": 11,
-          "text-offset": [0, 1.3],
-          "text-anchor": "top",
-          "text-max-width": 12,
-        },
-        paint: {
-          "text-color": "#0F172A",
-          "text-halo-color": "#FFFFFF",
-          "text-halo-width": 1.6,
-        },
-      });
-      map.on("mouseenter", "stb-explore-pois-circle", () => {
-        if (!pinModeRef.current) map.getCanvas().style.cursor = "pointer";
-      });
-      map.on("mouseleave", "stb-explore-pois-circle", () => {
-        if (!pinModeRef.current) map.getCanvas().style.cursor = "";
-      });
-    };
-
-    if (map.isStyleLoaded()) {
-      syncExploreLayer();
-    } else {
-      map.once("load", syncExploreLayer);
+    const map = mapRef.current;
+    if (!map) return;
+    if (styleReadyRef.current || map.isStyleLoaded()) {
+      ensureExploreLayers(map);
     }
   }, [explorePois]);
 
@@ -410,7 +513,7 @@ export default function TripMapCanvas({
       }
     };
 
-    if (map.isStyleLoaded()) {
+    if (styleReadyRef.current || map.isStyleLoaded()) {
       updateRouteLayer();
     } else {
       map.once("load", updateRouteLayer);

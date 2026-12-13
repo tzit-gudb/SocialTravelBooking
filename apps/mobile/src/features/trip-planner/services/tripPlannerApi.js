@@ -16,6 +16,17 @@ export const tripPlannerApi = {
     return apiClient.get(`/trip-planner/pois/search${qs ? `?${qs}` : ""}`);
   },
 
+  async getMapPins(params = {}) {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== "") {
+        query.set(k, String(v));
+      }
+    });
+    const qs = query.toString();
+    return apiClient.get(`/trip-planner/pois/map-pins${qs ? `?${qs}` : ""}`);
+  },
+
   async discover(params = {}) {
     const query = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {

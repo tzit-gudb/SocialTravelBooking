@@ -73,15 +73,18 @@ export default function TripRouteMapTab({
   const [smartGroup, setSmartGroup] = useState("");
   const [bbox, setBbox] = useState(null);
   const [explorePois, setExplorePois] = useState([]);
+  const [totalInBbox, setTotalInBbox] = useState(0);
   const [isSearching, setIsSearching] = useState(false);
 
   const [resultsSheetOpen, setResultsSheetOpen] = useState(false);
   const [selectedPoi, setSelectedPoi] = useState(null);
   const [selectedStopKey, setSelectedStopKey] = useState(null);
+  const [focusCoord, setFocusCoord] = useState(null);
   const [isResolvingClick, setIsResolvingClick] = useState(false);
   const [pinModeActive, setPinModeActive] = useState(false);
 
   const debounceRef = useRef(null);
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
     if (selectedDay > 0 && selectedDay <= daysCount) {
@@ -121,40 +124,40 @@ export default function TripRouteMapTab({
     return arr.length > 0 ? arr[arr.length - 1] : null;
   }, [draft.items, targetAddDay]);
 
-  const fetchViewportPois = useCallback(
-    async (bounds, queryText, groupKey) => {
-      setIsSearching(true);
-      try {
-        const params = {
-          per_page: 45,
-          smart_group: groupKey || undefined,
-          q: queryText.trim() || undefined,
-        };
-        if (bounds && !queryText.trim()) {
-          params.min_lat = bounds.minLat.toFixed(6);
-          params.min_lng = bounds.minLng.toFixed(6);
-          params.max_lat = bounds.maxLat.toFixed(6);
-          params.max_lng = bounds.maxLng.toFixed(6);
-        } else {
-          params.province_slug = draft.province_slug || undefined;
-        }
-        const res = await tripPlannerApi.searchPois(params);
-        const rows = Array.isArray(res?.data) ? res.data : [];
-        setExplorePois(rows);
-      } catch {
-        setExplorePois([]);
-      } finally {
-        setIsSearching(false);
+  const fetchViewportPois = useCallback(async (bounds, queryText, groupKey) => {
+    const trimmed = queryText.trim();
+    if (!bounds && !trimmed) return;
+
+    const seq = ++reqSeqRef.current;
+    setIsSearching(true);
+    try {
+      const params = {
+        smart_group: groupKey || undefined,
+        q: trimmed || undefined,
+        limit: trimmed ? 250 : 1200,
+      };
+      if (bounds && !trimmed) {
+        params.bbox = `${bounds.minLat.toFixed(6)},${bounds.minLng.toFixed(6)},${bounds.maxLat.toFixed(6)},${bounds.maxLng.toFixed(6)}`;
       }
-    },
-    [draft.province_slug],
-  );
+      const res = await tripPlannerApi.getMapPins(params);
+      if (seq !== reqSeqRef.current) return;
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      setExplorePois(rows);
+      setTotalInBbox(Number(res?.meta?.total_in_bbox ?? rows.length));
+    } catch {
+      if (seq !== reqSeqRef.current) return;
+      setExplorePois([]);
+      setTotalInBbox(0);
+    } finally {
+      if (seq === reqSeqRef.current) setIsSearching(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
       fetchViewportPois(bbox, searchQuery, smartGroup);
-    }, 360);
+    }, 280);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
@@ -164,10 +167,13 @@ export default function TripRouteMapTab({
     setBbox(nextBounds);
   }, []);
 
-  const handleSelectExplorePoi = useCallback((poi) => {
+  const handleSelectExplorePoi = useCallback((poi, shouldFly = false) => {
     setSelectedStopKey(null);
     setResultsSheetOpen(false);
     setSelectedPoi(poi);
+    if (shouldFly && Number.isFinite(Number(poi?.lat)) && Number.isFinite(Number(poi?.lng))) {
+      setFocusCoord({ lat: Number(poi.lat), lng: Number(poi.lng), zoom: 14.8, ts: Date.now() });
+    }
   }, []);
 
   const handleClickMapFeature = useCallback(
@@ -258,10 +264,11 @@ export default function TripRouteMapTab({
         items={visibleItems}
         explorePois={explorePois}
         selectedStopKey={selectedStopKey}
+        focusCoord={focusCoord}
         pinModeActive={pinModeActive}
         onTogglePinMode={() => setPinModeActive((v) => !v)}
         onSelectStop={handleSelectStop}
-        onSelectExplorePoi={handleSelectExplorePoi}
+        onSelectExplorePoi={(poi) => handleSelectExplorePoi(poi, false)}
         onClickMapFeature={handleClickMapFeature}
         onMapPickCoord={(coord) => {
           setPinModeActive(false);
@@ -312,7 +319,7 @@ export default function TripRouteMapTab({
           >
             <List size={15} color={resultsSheetOpen ? "#FFFFFF" : colors.inkPrimary} />
             <AppText style={[styles.listToggleText, resultsSheetOpen && { color: "#FFFFFF" }]}>
-              {explorePois.length}
+              {totalInBbox}
             </AppText>
           </Pressable>
         </View>
@@ -392,8 +399,8 @@ export default function TripRouteMapTab({
             <ChevronUp size={15} color={colors.inkPrimary} />
             <AppText style={styles.expandListText}>
               {isSearching
-                ? "Đang tìm quanh đây..."
-                : `Xem ${explorePois.length} địa điểm quanh vùng này`}
+                ? "Đang cập nhật địa điểm quanh vùng này..."
+                : `Xem ${totalInBbox.toLocaleString("vi-VN")} địa điểm quanh vùng này`}
             </AppText>
           </Pressable>
         </View>
@@ -607,8 +614,8 @@ export default function TripRouteMapTab({
           <View style={styles.resultsHeader}>
             <AppText style={styles.resultsTitle}>
               {searchQuery.trim()
-                ? `Kết quả "${searchQuery.trim()}" (${explorePois.length})`
-                : `Địa điểm quanh vùng bản đồ (${explorePois.length})`}
+                ? `Kết quả "${searchQuery.trim()}" (${totalInBbox})`
+                : `Địa điểm trong vùng bản đồ (${totalInBbox.toLocaleString("vi-VN")})`}
             </AppText>
             <Pressable onPress={() => setResultsSheetOpen(false)} style={styles.collapseTextBtn}>
               <AppText style={styles.collapseText}>Đóng</AppText>
@@ -631,10 +638,10 @@ export default function TripRouteMapTab({
                 khóa!
               </AppText>
             ) : (
-              explorePois.map((poi) => (
+              explorePois.slice(0, 60).map((poi) => (
                 <Pressable
                   key={poi.id || poi.external_id || poi.name}
-                  onPress={() => handleSelectExplorePoi(poi)}
+                  onPress={() => handleSelectExplorePoi(poi, true)}
                   style={styles.resultRow}
                 >
                   <View style={{ flex: 1, gap: 2 }}>
