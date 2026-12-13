@@ -7,6 +7,7 @@ use App\Models\TripItinerary;
 use App\Models\TripItineraryItem;
 use App\Models\User;
 use App\Models\VietnamPoi;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -67,8 +68,31 @@ class TripPlannerService
         if (! empty($filters['poi_category'])) {
             $query->where('poi_category', (string) $filters['poi_category']);
         }
+        if (! empty($filters['smart_group'])) {
+            $groupMap = [
+                'destination' => ['attraction', 'nature', 'entertainment'],
+                'food' => ['food'],
+                'cafe' => ['cafe'],
+                'nightlife' => ['shopping_nightlife'],
+                'stay' => ['stay', 'stb_service'],
+            ];
+            $cats = $groupMap[(string) $filters['smart_group']] ?? null;
+            if ($cats !== null) {
+                $query->whereIn('poi_category', $cats);
+            }
+        }
         if (! empty($filters['source'])) {
             $query->where('source', (string) $filters['source']);
+        }
+
+        // Lọc lân cận tọa độ khi người dùng chạm trực tiếp vào 1 nhãn trên bản đồ
+        if (isset($filters['near_lat'], $filters['near_lng']) && $filters['near_lat'] !== '' && $filters['near_lng'] !== '') {
+            $nLat = (float) $filters['near_lat'];
+            $nLng = (float) $filters['near_lng'];
+            $radM = max(50, min(5000, (int) ($filters['radius_m'] ?? 250)));
+            $dDeg = ($radM / 1000.0) / 111.0;
+            $query->whereBetween('lat', [$nLat - $dDeg, $nLat + $dDeg])
+                ->whereBetween('lng', [$nLng - $dDeg * 1.1, $nLng + $dDeg * 1.1]);
         }
 
         // Lọc theo bounding box của bản đồ: min_lat,min_lng,max_lat,max_lng
@@ -136,9 +160,18 @@ class TripPlannerService
      */
     public function generateWithAi(User $user, array $input): array
     {
-        $payload = [];
+        $payload = [
+            'mode' => (string) ($input['mode'] ?? (! empty($input['prompt']) ? 'prompt' : 'form')),
+        ];
         if (! empty($input['prompt'])) {
             $payload['prompt'] = (string) $input['prompt'];
+        }
+
+        // Tự động suy luận days_count từ start_date -> end_date nếu người dùng chọn lịch ngày đi - ngày về
+        if (! empty($input['start_date']) && ! empty($input['end_date']) && empty($input['days_count'])) {
+            $d1 = Carbon::parse((string) $input['start_date'])->startOfDay();
+            $d2 = Carbon::parse((string) $input['end_date'])->startOfDay();
+            $input['days_count'] = max(1, min(7, (int) $d1->diffInDays($d2) + 1));
         }
 
         $overrideKeys = [
@@ -163,6 +196,31 @@ class TripPlannerService
         if ($overrides !== []) {
             $payload['overrides'] = $overrides;
         }
+
+        // Gửi kèm danh sách dịch vụ STB sống từ PostgreSQL (đã phủ 34 tỉnh/thành) để AI neo chỗ ở gần nhất!
+        $targetProv = (string) ($input['province_slug'] ?? '');
+        $liveStbQuery = VietnamPoi::query()->where('source', 'stb_service');
+        if ($targetProv !== '') {
+            $liveStbQuery->where('province_slug', $targetProv);
+        }
+        $payload['live_stb_services'] = $liveStbQuery
+            ->limit(150)
+            ->get()
+            ->map(fn (VietnamPoi $p) => [
+                'external_id' => $p->external_id,
+                'service_id' => $p->service_id,
+                'name' => $p->name,
+                'province_slug' => $p->province_slug,
+                'sub_category' => $p->sub_category,
+                'lat' => (float) $p->lat,
+                'lng' => (float) $p->lng,
+                'estimated_cost_vnd' => (int) $p->estimated_cost_vnd,
+                'address' => $p->address,
+                'image_url' => $p->image_url,
+                'rating_score' => $p->rating_score,
+            ])
+            ->values()
+            ->all();
 
         $aiResult = $this->aiClient->generateTripItinerary($payload);
         if ($aiResult === null) {
@@ -275,12 +333,18 @@ class TripPlannerService
             ];
         }
 
+        $startDate = ! empty($input['start_date']) ? (string) $input['start_date'] : now()->addDays(2)->format('Y-m-d');
+        $endDate = ! empty($input['end_date'])
+            ? (string) $input['end_date']
+            : Carbon::parse($startDate)->addDays(max(0, $daysCount - 1))->format('Y-m-d');
+
         $itinerary = $this->createItinerary($user, [
             'title' => $title,
             'province_slug' => $provSlug,
             'province_name' => $provName,
             'hub_slug' => $parsed['hub_slug'] ?? null,
-            'start_date' => $input['start_date'] ?? null,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
             'days_count' => $daysCount,
             'travelers_count' => max(1, (int) ($parsed['travelers_count'] ?? 2)),
             'group_type' => (string) ($parsed['group_type'] ?? 'friends'),
@@ -409,6 +473,7 @@ class TripPlannerService
                 'province_name' => $it->province_name,
                 'hub_slug' => $it->hub_slug,
                 'start_date' => $it->start_date?->format('Y-m-d'),
+                'end_date' => $it->end_date?->format('Y-m-d'),
                 'days_count' => $it->days_count,
                 'travelers_count' => $it->travelers_count,
                 'group_type' => $it->group_type,
@@ -419,10 +484,167 @@ class TripPlannerService
                 'total_travel_minutes' => $it->total_travel_minutes,
                 'items_count' => (int) $it->items_count,
                 'is_public' => (bool) $it->is_public,
+                'clones_count' => (int) ($it->clones_count ?? 0),
                 'shared_post_id' => $it->shared_post_id,
                 'updated_at' => $it->updated_at?->toIso8601String(),
             ])
             ->all();
+    }
+
+    /**
+     * Khám phá lịch trình công khai của cộng đồng (Tab Khám phá — có lọc tỉnh/từ khóa, sắp xếp phổ biến/mới nhất).
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function discoverPublicItineraries(array $filters): array
+    {
+        $query = TripItinerary::query()
+            ->where('is_public', true)
+            ->with([
+                'user.socialProfile',
+                'user.touristProfile',
+                'items' => fn ($q) => $q->orderBy('day_number')->orderBy('sort_order')->limit(6),
+            ])
+            ->withCount('items');
+
+        if (! empty($filters['province_slug'])) {
+            $query->where('province_slug', (string) $filters['province_slug']);
+        }
+
+        $q = trim((string) ($filters['q'] ?? ''));
+        if ($q !== '') {
+            $likeOp = DB::getDriverName() === 'pgsql' ? 'ilike' : 'like';
+            $query->where(function ($sub) use ($q, $likeOp) {
+                $sub->where('title', $likeOp, '%'.$q.'%')
+                    ->orWhere('province_name', $likeOp, '%'.$q.'%');
+            });
+        }
+
+        $sort = (string) ($filters['sort'] ?? 'popular');
+        if ($sort === 'newest') {
+            $query->latest('updated_at');
+        } else {
+            $query->orderByDesc('clones_count')->latest('updated_at');
+        }
+
+        $perPage = max(1, min(30, (int) ($filters['per_page'] ?? 15)));
+        $paginator = $query->paginate($perPage);
+
+        $items = collect($paginator->items())->map(function (TripItinerary $it) {
+            $authorName = $it->user?->socialProfile?->display_name
+                ?? $it->user?->touristProfile?->name
+                ?? 'Cộng đồng SocialTravel';
+            $authorAvatar = $it->user?->socialProfile?->avatar_url;
+            $coverImage = $it->items->pluck('image_url')->filter()->first();
+
+            return [
+                'id' => $it->id,
+                'title' => $it->title,
+                'province_slug' => $it->province_slug,
+                'province_name' => $it->province_name,
+                'days_count' => $it->days_count,
+                'travelers_count' => $it->travelers_count,
+                'group_type' => $it->group_type,
+                'budget_vnd' => $it->budget_vnd,
+                'total_estimated_cost_vnd' => $it->total_estimated_cost_vnd,
+                'total_distance_km' => round((float) $it->total_distance_km, 2),
+                'items_count' => (int) $it->items_count,
+                'clones_count' => (int) ($it->clones_count ?? 0),
+                'cover_image_url' => $coverImage,
+                'highlights' => $it->items->take(4)->pluck('custom_name')->values()->all(),
+                'author' => [
+                    'name' => $authorName,
+                    'avatar_url' => $authorAvatar,
+                ],
+                'updated_at' => $it->updated_at?->toIso8601String(),
+            ];
+        })->values()->all();
+
+        return [
+            'items' => $items,
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ];
+    }
+
+    /**
+     * Sao chép (Clone) một lịch trình công khai về tài khoản của người dùng & tăng clones_count + 1.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    public function cloneItinerary(User $user, int $sourceId, array $options = []): TripItinerary
+    {
+        $source = $this->getItinerary($sourceId, $user, false);
+
+        return DB::transaction(function () use ($user, $source, $options) {
+            $daysCount = max(1, (int) $source->days_count);
+            $startDate = ! empty($options['start_date'])
+                ? (string) $options['start_date']
+                : now()->addDays(3)->format('Y-m-d');
+            $endDate = Carbon::parse($startDate)->addDays($daysCount - 1)->format('Y-m-d');
+
+            $clone = TripItinerary::query()->create([
+                'user_id' => $user->id,
+                'title' => ! empty($options['title']) ? (string) $options['title'] : $source->title,
+                'province_slug' => $source->province_slug,
+                'province_name' => $source->province_name,
+                'hub_slug' => $source->hub_slug,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'days_count' => $daysCount,
+                'travelers_count' => max(1, (int) ($options['travelers_count'] ?? $source->travelers_count)),
+                'group_type' => $source->group_type,
+                'budget_vnd' => $options['budget_vnd'] ?? $source->budget_vnd,
+                'pace' => $source->pace,
+                'preferences' => $source->preferences ?? [],
+                'origin_mode' => 'manual',
+                'total_estimated_cost_vnd' => $source->total_estimated_cost_vnd,
+                'total_distance_km' => $source->total_distance_km,
+                'total_travel_minutes' => $source->total_travel_minutes,
+                'is_public' => false,
+                'cloned_from_id' => $source->id,
+            ]);
+
+            foreach ($source->items as $item) {
+                TripItineraryItem::query()->create([
+                    'itinerary_id' => $clone->id,
+                    'day_number' => $item->day_number,
+                    'sort_order' => $item->sort_order,
+                    'time_slot' => $item->time_slot,
+                    'start_time' => $item->start_time,
+                    'duration_min' => $item->duration_min,
+                    'poi_id' => $item->poi_id,
+                    'service_id' => $item->service_id,
+                    'external_id' => $item->external_id,
+                    'custom_name' => $item->custom_name,
+                    'address' => $item->address,
+                    'lat' => $item->lat,
+                    'lng' => $item->lng,
+                    'poi_category' => $item->poi_category,
+                    'price_source' => $item->price_source,
+                    'estimated_cost_vnd' => $item->estimated_cost_vnd,
+                    'estimated_cost_low_vnd' => $item->estimated_cost_low_vnd,
+                    'estimated_cost_high_vnd' => $item->estimated_cost_high_vnd,
+                    'image_url' => $item->image_url,
+                    'notes' => $item->notes,
+                    'distance_from_prev_km' => $item->distance_from_prev_km,
+                    'travel_minutes_from_prev' => $item->travel_minutes_from_prev,
+                    'route_geometry' => $item->route_geometry,
+                    'route_source' => $item->route_source,
+                    'ai_reason' => $item->ai_reason,
+                ]);
+            }
+
+            $source->increment('clones_count');
+            $this->recalculateTotalCost($clone);
+
+            return $clone->fresh(['items']);
+        });
     }
 
     /**
@@ -434,19 +656,34 @@ class TripPlannerService
     {
         $itinerary = DB::transaction(function () use ($user, $data) {
             $provSlug = (string) $data['province_slug'];
+            $startDate = $data['start_date'] ?? null;
+            $endDate = $data['end_date'] ?? null;
+            $daysCount = max(1, (int) ($data['days_count'] ?? 2));
+            if ($startDate && $endDate) {
+                $d1 = Carbon::parse((string) $startDate)->startOfDay();
+                $d2 = Carbon::parse((string) $endDate)->startOfDay();
+                if ($d2->gte($d1)) {
+                    $daysCount = max(1, min(14, (int) $d1->diffInDays($d2) + 1));
+                }
+            } elseif ($startDate && ! $endDate) {
+                $endDate = Carbon::parse((string) $startDate)->addDays($daysCount - 1)->format('Y-m-d');
+            }
+
             $itinerary = TripItinerary::query()->create([
                 'user_id' => $user->id,
                 'title' => (string) $data['title'],
                 'province_slug' => $provSlug,
                 'province_name' => (string) ($data['province_name'] ?? $this->resolveProvinceName($provSlug)),
                 'hub_slug' => $data['hub_slug'] ?? null,
-                'start_date' => $data['start_date'] ?? null,
-                'days_count' => max(1, (int) ($data['days_count'] ?? 2)),
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'days_count' => $daysCount,
                 'travelers_count' => max(1, (int) ($data['travelers_count'] ?? 2)),
                 'group_type' => (string) ($data['group_type'] ?? 'friends'),
                 'budget_vnd' => isset($data['budget_vnd']) ? (int) $data['budget_vnd'] : null,
                 'pace' => (string) ($data['pace'] ?? 'moderate'),
                 'preferences' => $data['preferences'] ?? [],
+                'members' => $data['members'] ?? null,
                 'origin_mode' => (string) ($data['origin_mode'] ?? 'manual'),
                 'ai_prompt' => $data['ai_prompt'] ?? null,
                 'is_public' => (bool) ($data['is_public'] ?? false),
@@ -501,12 +738,14 @@ class TripPlannerService
                 'province_name',
                 'hub_slug',
                 'start_date',
+                'end_date',
                 'days_count',
                 'travelers_count',
                 'group_type',
                 'budget_vnd',
                 'pace',
                 'preferences',
+                'members',
                 'is_public',
             ];
             $patch = [];
@@ -514,6 +753,17 @@ class TripPlannerService
                 if (array_key_exists($field, $data)) {
                     $patch[$field] = $data[$field];
                 }
+            }
+            $effStart = $patch['start_date'] ?? $itinerary->start_date?->format('Y-m-d');
+            $effEnd = $patch['end_date'] ?? $itinerary->end_date?->format('Y-m-d');
+            if ($effStart && $effEnd) {
+                $d1 = Carbon::parse((string) $effStart)->startOfDay();
+                $d2 = Carbon::parse((string) $effEnd)->startOfDay();
+                if ($d2->gte($d1)) {
+                    $patch['days_count'] = max(1, min(14, (int) $d1->diffInDays($d2) + 1));
+                }
+            } elseif ($effStart && isset($patch['days_count']) && ! array_key_exists('end_date', $patch)) {
+                $patch['end_date'] = Carbon::parse((string) $effStart)->addDays(max(0, (int) $patch['days_count'] - 1))->format('Y-m-d');
             }
             if (isset($patch['province_slug']) && empty($patch['province_name'])) {
                 $patch['province_name'] = $this->resolveProvinceName((string) $patch['province_slug']);
@@ -684,18 +934,22 @@ class TripPlannerService
             'province_name' => $itinerary->province_name,
             'hub_slug' => $itinerary->hub_slug,
             'start_date' => $itinerary->start_date?->format('Y-m-d'),
+            'end_date' => $itinerary->end_date?->format('Y-m-d'),
             'days_count' => $itinerary->days_count,
             'travelers_count' => $itinerary->travelers_count,
             'group_type' => $itinerary->group_type,
             'budget_vnd' => $itinerary->budget_vnd,
             'pace' => $itinerary->pace,
             'preferences' => $itinerary->preferences ?? [],
+            'members' => $itinerary->members ?? [],
             'origin_mode' => $itinerary->origin_mode,
             'ai_prompt' => $itinerary->ai_prompt,
             'total_estimated_cost_vnd' => $itinerary->total_estimated_cost_vnd,
             'total_distance_km' => round((float) $itinerary->total_distance_km, 2),
             'total_travel_minutes' => $itinerary->total_travel_minutes,
             'is_public' => (bool) $itinerary->is_public,
+            'clones_count' => (int) ($itinerary->clones_count ?? 0),
+            'cloned_from_id' => $itinerary->cloned_from_id,
             'shared_post_id' => $itinerary->shared_post_id,
             'days' => $daysGrouped,
             'items' => $formattedItems,

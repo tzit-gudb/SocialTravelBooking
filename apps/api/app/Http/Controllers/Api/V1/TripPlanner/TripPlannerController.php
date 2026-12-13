@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\TripPlanner;
 
 use App\Http\Controllers\Controller;
 use App\Services\HybridRoutingService;
+use App\Services\TripExpenseService;
 use App\Services\TripPlannerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,13 +14,14 @@ class TripPlannerController extends Controller
     public function __construct(
         private readonly TripPlannerService $tripService,
         private readonly HybridRoutingService $routingService,
+        private readonly TripExpenseService $expenseService,
     ) {}
 
     public function meta(): JsonResponse
     {
         return response()->json([
             'success' => true,
-            'message' => 'Lấy cấu hình Trip Planner thành công.',
+            'message' => 'Lấy cấu hình lịch trình du lịch thành công.',
             'data' => $this->tripService->getMeta(),
         ]);
     }
@@ -31,8 +33,12 @@ class TripPlannerController extends Controller
             'province_slug' => ['nullable', 'string', 'max:80'],
             'sub_location_slug' => ['nullable', 'string', 'max:80'],
             'poi_category' => ['nullable', 'string', 'max:40'],
+            'smart_group' => ['nullable', 'string', 'in:destination,food,cafe,nightlife,stay'],
             'source' => ['nullable', 'string', 'in:osm,stb_service,custom'],
             'bbox' => ['nullable', 'string', 'max:100'],
+            'near_lat' => ['nullable', 'numeric', 'between:7,24.5'],
+            'near_lng' => ['nullable', 'numeric', 'between:101.5,111'],
+            'radius_m' => ['nullable', 'integer', 'min:50', 'max:5000'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:60'],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
@@ -42,6 +48,26 @@ class TripPlannerController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Tìm kiếm địa điểm thành công.',
+            'data' => $result['items'],
+            'meta' => $result['meta'],
+        ]);
+    }
+
+    public function discover(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'province_slug' => ['nullable', 'string', 'max:80'],
+            'q' => ['nullable', 'string', 'max:120'],
+            'sort' => ['nullable', 'string', 'in:popular,newest'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:30'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $result = $this->tripService->discoverPublicItineraries($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Lấy danh sách lịch trình cộng đồng thành công.',
             'data' => $result['items'],
             'meta' => $result['meta'],
         ]);
@@ -82,16 +108,18 @@ class TripPlannerController extends Controller
     public function aiGenerate(Request $request): JsonResponse
     {
         $validated = $request->validate([
+            'mode' => ['nullable', 'string', 'in:form,prompt,auto'],
             'prompt' => ['nullable', 'string', 'max:1000'],
             'title' => ['nullable', 'string', 'max:200'],
             'province_slug' => ['nullable', 'string', 'max:80'],
             'hub_slug' => ['nullable', 'string', 'max:80'],
             'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
             'days_count' => ['nullable', 'integer', 'min:1', 'max:7'],
-            'travelers_count' => ['nullable', 'integer', 'min:1', 'max:12'],
+            'travelers_count' => ['nullable', 'integer', 'min:1', 'max:20'],
             'budget_vnd' => ['nullable', 'integer', 'min:300000', 'max:500000000'],
             'max_pois_per_day' => ['nullable', 'integer', 'min:2', 'max:6'],
-            'group_type' => ['nullable', 'string', 'in:solo,couple,friends,family,unknown'],
+            'group_type' => ['nullable', 'string', 'in:solo,couple,friends,family,company,unknown'],
             'pace' => ['nullable', 'string', 'in:relaxed,moderate,packed'],
             'vibe_tags' => ['nullable', 'array'],
             'vibe_tags.*' => ['string', 'max:40'],
@@ -104,8 +132,8 @@ class TripPlannerController extends Controller
         if (empty($validated['prompt']) && empty($validated['province_slug'])) {
             return response()->json([
                 'success' => false,
-                'message' => 'Vui lòng nhập yêu cầu du lịch hoặc chọn tỉnh/thành phố điểm đến.',
-                'errors' => ['prompt' => ['Cần nhập prompt hoặc province_slug.']],
+                'message' => 'Vui lòng nhập yêu cầu chuyến đi hoặc chọn tỉnh/thành phố điểm đến.',
+                'errors' => ['prompt' => ['Cần nhập mô tả chuyến đi hoặc chọn điểm đến.']],
             ], 422);
         }
 
@@ -113,7 +141,7 @@ class TripPlannerController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'AI đã khởi tạo lịch trình tối ưu thành công.',
+            'message' => 'Đã khởi tạo lịch trình tối ưu thành công.',
             'data' => $result,
         ], ($result['saved'] ?? false) ? 201 : 200);
     }
@@ -170,7 +198,7 @@ class TripPlannerController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Lưu lịch trình thành công.',
+            'message' => 'Tạo lịch trình thành công.',
             'data' => $this->tripService->formatItinerary($itinerary),
         ], 201);
     }
@@ -247,6 +275,115 @@ class TripPlannerController extends Controller
         ], 201);
     }
 
+    public function clonePublic(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'title' => ['nullable', 'string', 'max:200'],
+            'start_date' => ['nullable', 'date'],
+            'travelers_count' => ['nullable', 'integer', 'min:1', 'max:20'],
+            'budget_vnd' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
+        ]);
+
+        $cloned = $this->tripService->cloneItinerary($request->user(), $id, $validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Đã sao chép lịch trình về tài khoản của bạn!',
+            'data' => $this->tripService->formatItinerary($cloned),
+        ], 201);
+    }
+
+    // ── Group Expense Tracker (Tab Chi tiêu) ──────────────────────
+
+    public function listExpenses(Request $request, int $id): JsonResponse
+    {
+        $itinerary = $this->tripService->getItinerary($id, $request->user(), true);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Lấy sổ chi tiêu chuyến đi thành công.',
+            'data' => $this->expenseService->getSummary($itinerary),
+        ]);
+    }
+
+    public function updateMembers(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'members' => ['required', 'array', 'min:1', 'max:20'],
+        ]);
+
+        $itinerary = $this->tripService->getItinerary($id, $request->user(), true);
+        $this->expenseService->updateMembers($itinerary, $validated['members']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Đã cập nhật danh sách thành viên nhóm.',
+            'data' => $this->expenseService->getSummary($itinerary->fresh()),
+        ]);
+    }
+
+    public function storeExpense(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:200'],
+            'category' => ['nullable', 'string', 'in:food,stay,transport,ticket,shopping,other'],
+            'amount_vnd' => ['required', 'integer', 'min:1000', 'max:1000000000'],
+            'expense_date' => ['nullable', 'date'],
+            'day_number' => ['nullable', 'integer', 'min:1', 'max:14'],
+            'paid_by' => ['required', 'string', 'max:80'],
+            'split_type' => ['nullable', 'string', 'in:equal,custom'],
+            'split_between' => ['nullable', 'array'],
+            'is_settled' => ['nullable', 'boolean'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $itinerary = $this->tripService->getItinerary($id, $request->user(), true);
+        $summary = $this->expenseService->addExpense($request->user(), $itinerary, $validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Đã ghi nhận khoản chi tiêu.',
+            'data' => $summary,
+        ], 201);
+    }
+
+    public function updateExpense(Request $request, int $id, int $expenseId): JsonResponse
+    {
+        $validated = $request->validate([
+            'title' => ['sometimes', 'string', 'max:200'],
+            'category' => ['sometimes', 'string', 'in:food,stay,transport,ticket,shopping,other'],
+            'amount_vnd' => ['sometimes', 'integer', 'min:1000', 'max:1000000000'],
+            'expense_date' => ['nullable', 'date'],
+            'day_number' => ['nullable', 'integer', 'min:1', 'max:14'],
+            'paid_by' => ['sometimes', 'string', 'max:80'],
+            'split_type' => ['sometimes', 'string', 'in:equal,custom'],
+            'split_between' => ['nullable', 'array'],
+            'is_settled' => ['sometimes', 'boolean'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $itinerary = $this->tripService->getItinerary($id, $request->user(), true);
+        $summary = $this->expenseService->updateExpense($itinerary, $expenseId, $validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Đã cập nhật khoản chi tiêu.',
+            'data' => $summary,
+        ]);
+    }
+
+    public function destroyExpense(Request $request, int $id, int $expenseId): JsonResponse
+    {
+        $itinerary = $this->tripService->getItinerary($id, $request->user(), true);
+        $summary = $this->expenseService->deleteExpense($itinerary, $expenseId);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Đã xóa khoản chi tiêu.',
+            'data' => $summary,
+        ]);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -260,12 +397,14 @@ class TripPlannerController extends Controller
             'province_name' => ['nullable', 'string', 'max:120'],
             'hub_slug' => ['nullable', 'string', 'max:80'],
             'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date'],
             'days_count' => ['nullable', 'integer', 'min:1', 'max:14'],
             'travelers_count' => ['nullable', 'integer', 'min:1', 'max:20'],
-            'group_type' => ['nullable', 'string', 'in:solo,couple,friends,family,unknown'],
+            'group_type' => ['nullable', 'string', 'in:solo,couple,friends,family,company,unknown'],
             'budget_vnd' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
             'pace' => ['nullable', 'string', 'in:relaxed,moderate,packed'],
             'preferences' => ['nullable', 'array'],
+            'members' => ['nullable', 'array'],
             'origin_mode' => ['nullable', 'string', 'in:manual,ai_generated'],
             'ai_prompt' => ['nullable', 'string', 'max:1000'],
             'is_public' => ['nullable', 'boolean'],

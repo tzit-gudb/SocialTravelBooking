@@ -26,6 +26,8 @@ class Service extends Model
         'base_price',
         'price_unit',
         'address',
+        'latitude',
+        'longitude',
         'amenities',
         'includes',
         'excludes',
@@ -40,6 +42,8 @@ class Service extends Model
     {
         return [
             'base_price' => 'decimal:2',
+            'latitude' => 'float',
+            'longitude' => 'float',
             'rating_avg' => 'float',
             'ai_summary_updated_at' => 'datetime',
             'amenities' => 'array',

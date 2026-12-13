@@ -177,7 +177,7 @@ class TripPlannerTest extends TestCase
         $metaRes = $this->getJson('/api/v1/trip-planner/meta');
         $metaRes->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.map_config.style_url', 'https://tiles.openfreemap.org/styles/liberty');
+            ->assertJsonPath('data.map_config.style_url', 'https://tiles.openfreemap.org/styles/positron');
         $this->assertCount(34, $metaRes->json('data.provinces'));
         $this->assertNotEmpty($metaRes->json('data.map_config.attributions'));
 
@@ -498,5 +498,93 @@ class TripPlannerTest extends TestCase
             'service_id' => $svc->id,
             'price_source' => 'official_stb',
         ]);
+    }
+
+    public function test_group_expenses_settlement_and_community_discover_clone(): void
+    {
+        config(['trip_planner.osrm_enabled' => false]);
+        $owner = $this->createUser('tourist', 'exp_owner');
+        $copier = $this->createUser('tourist', 'exp_copier');
+        [$p1, $p2] = $this->seedSamplePois();
+
+        Sanctum::actingAs($owner);
+        $createRes = $this->postJson('/api/v1/trip-planner/itineraries', [
+            'title' => 'Đà Lạt 2N1Đ Nhóm Bạn',
+            'province_slug' => 'lam-dong',
+            'start_date' => '2026-12-20',
+            'end_date' => '2026-12-21',
+            'travelers_count' => 3,
+            'budget_vnd' => 3000000,
+            'is_public' => true,
+            'items' => [
+                [
+                    'day_number' => 1,
+                    'sort_order' => 1,
+                    'time_slot' => 'morning',
+                    'poi_id' => $p1->id,
+                    'custom_name' => $p1->name,
+                    'lat' => $p1->lat,
+                    'lng' => $p1->lng,
+                    'poi_category' => 'nature',
+                    'estimated_cost_vnd' => 0,
+                ],
+                [
+                    'day_number' => 1,
+                    'sort_order' => 2,
+                    'time_slot' => 'afternoon',
+                    'poi_id' => $p2->id,
+                    'custom_name' => $p2->name,
+                    'lat' => $p2->lat,
+                    'lng' => $p2->lng,
+                    'poi_category' => 'cafe',
+                    'estimated_cost_vnd' => 65000,
+                ],
+            ],
+        ]);
+        $createRes->assertCreated()->assertJsonPath('data.days_count', 2);
+        $itinId = (int) $createRes->json('data.id');
+
+        // Cập nhật thành viên & ghi 2 khoản chi nhóm (Việt trả 900k chia 3, Minh trả 300k chia 3 -> mỗi người 400k, Nam trả Việt 400k, Minh trả Việt 100k)
+        $this->putJson("/api/v1/trip-planner/itineraries/{$itinId}/members", [
+            'members' => ['Việt', 'Minh', 'Nam'],
+        ])->assertOk();
+
+        $this->postJson("/api/v1/trip-planner/itineraries/{$itinId}/expenses", [
+            'title' => 'Ăn tối lẩu gà lá é',
+            'category' => 'food',
+            'amount_vnd' => 900000,
+            'paid_by' => 'Việt',
+            'split_type' => 'equal',
+            'split_between' => ['Việt', 'Minh', 'Nam'],
+        ])->assertCreated();
+
+        $expRes = $this->postJson("/api/v1/trip-planner/itineraries/{$itinId}/expenses", [
+            'title' => 'Tiền cafe sáng',
+            'category' => 'food',
+            'amount_vnd' => 300000,
+            'paid_by' => 'Minh',
+            'split_type' => 'equal',
+            'split_between' => ['Việt', 'Minh', 'Nam'],
+        ]);
+        $expRes->assertCreated()
+            ->assertJsonPath('data.total_spent_vnd', 1200000)
+            ->assertJsonPath('data.average_per_member_vnd', 400000);
+        $settlements = $expRes->json('data.settlements');
+        $this->assertCount(2, $settlements);
+        $this->assertSame(500000, (int) collect($settlements)->sum('amount_vnd'));
+
+        // Khám phá công khai & Sao chép (Clone) bởi người dùng khác
+        $discRes = $this->getJson('/api/v1/trip-planner/discover?province_slug=lam-dong');
+        $discRes->assertOk();
+        $this->assertContains($itinId, collect($discRes->json('data'))->pluck('id')->all());
+
+        Sanctum::actingAs($copier);
+        $cloneRes = $this->postJson("/api/v1/trip-planner/itineraries/{$itinId}/clone", [
+            'start_date' => '2026-12-25',
+        ]);
+        $cloneRes->assertCreated()
+            ->assertJsonPath('data.cloned_from_id', $itinId)
+            ->assertJsonPath('data.start_date', '2026-12-25');
+        $this->assertDatabaseHas('trip_itineraries', ['id' => $itinId, 'clones_count' => 1]);
     }
 }

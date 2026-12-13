@@ -222,11 +222,16 @@ class ImportVietnamPoisCommand extends Command
                 ?? self::LOCATION_FALLBACK_COORDS[$provSlug]
                 ?? self::LOCATION_FALLBACK_COORDS['da-nang'];
 
-            // Tạo độ lệch nhỏ xác định theo service_id để các dịch vụ cùng thành phố không chồng khít lên nhau trên bản đồ
-            $angle = (($svc->id * 137.5) % 360) * M_PI / 180.0;
-            $radiusDeg = 0.006 + (($idx % 7) * 0.003);
-            $lat = round($geo['lat'] + sin($angle) * $radiusDeg, 7);
-            $lng = round($geo['lng'] + cos($angle) * $radiusDeg, 7);
+            // Ưu tiên tọa độ thật lưu trên bảng services; fallback theo tâm địa điểm + lệch nhỏ xác định
+            if ($svc->latitude !== null && $svc->longitude !== null) {
+                $lat = round((float) $svc->latitude, 7);
+                $lng = round((float) $svc->longitude, 7);
+            } else {
+                $angle = (($svc->id * 137.5) % 360) * M_PI / 180.0;
+                $radiusDeg = 0.006 + (($idx % 7) * 0.003);
+                $lat = round($geo['lat'] + sin($angle) * $radiusDeg, 7);
+                $lng = round($geo['lng'] + cos($angle) * $radiusDeg, 7);
+            }
 
             $isStay = in_array($svc->type, ['hotel', 'homestay'], true);
             $vibes = match ($svc->type) {

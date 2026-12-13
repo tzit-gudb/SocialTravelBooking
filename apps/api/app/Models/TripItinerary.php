@@ -20,18 +20,22 @@ class TripItinerary extends Model
         'province_name',
         'hub_slug',
         'start_date',
+        'end_date',
         'days_count',
         'travelers_count',
         'group_type',
         'budget_vnd',
         'pace',
         'preferences',
+        'members',
         'origin_mode',
         'ai_prompt',
         'total_estimated_cost_vnd',
         'total_distance_km',
         'total_travel_minutes',
         'is_public',
+        'clones_count',
+        'cloned_from_id',
         'shared_post_id',
     ];
 
@@ -39,14 +43,17 @@ class TripItinerary extends Model
     {
         return [
             'start_date' => 'date:Y-m-d',
+            'end_date' => 'date:Y-m-d',
             'days_count' => 'integer',
             'travelers_count' => 'integer',
             'budget_vnd' => 'integer',
             'preferences' => 'array',
+            'members' => 'array',
             'total_estimated_cost_vnd' => 'integer',
             'total_distance_km' => 'float',
             'total_travel_minutes' => 'integer',
             'is_public' => 'boolean',
+            'clones_count' => 'integer',
         ];
     }
 
@@ -61,6 +68,18 @@ class TripItinerary extends Model
             ->orderBy('day_number')
             ->orderBy('sort_order')
             ->orderBy('id');
+    }
+
+    public function expenses(): HasMany
+    {
+        return $this->hasMany(TripExpense::class, 'itinerary_id')
+            ->orderByDesc('expense_date')
+            ->orderByDesc('id');
+    }
+
+    public function clonedFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'cloned_from_id');
     }
 
     public function sharedPost(): BelongsTo

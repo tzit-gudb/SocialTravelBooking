@@ -8,7 +8,7 @@ return [
     'osrm_cache_ttl_days' => (int) env('OSRM_CACHE_TTL_DAYS', 7),
     'tier1_road_factor' => (float) env('TRIP_TIER1_ROAD_FACTOR', 1.32),
 
-    'map_style_url' => (string) env('MAP_STYLE_URL', 'https://tiles.openfreemap.org/styles/liberty'),
+    'map_style_url' => (string) env('MAP_STYLE_URL', 'https://tiles.openfreemap.org/styles/positron'),
     'map_attributions' => [
         'OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors',
         'Routing by OSRM (Project OSRM)',
