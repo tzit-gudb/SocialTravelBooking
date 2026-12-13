@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 // Public discovery, POI search & routing endpoints
 Route::get('/meta', [TripPlannerController::class, 'meta']);
 Route::get('/pois/search', [TripPlannerController::class, 'searchPois']);
+Route::get('/pois/map-pins', [TripPlannerController::class, 'mapPins']);
 Route::get('/discover', [TripPlannerController::class, 'discover']);
 Route::get('/public/{id}', [TripPlannerController::class, 'showPublic'])->whereNumber('id');
 Route::post('/route-metrics', [TripPlannerController::class, 'routeMetrics'])->middleware('throttle:60,1');

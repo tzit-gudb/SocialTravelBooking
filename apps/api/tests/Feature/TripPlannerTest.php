@@ -587,4 +587,39 @@ class TripPlannerTest extends TestCase
             ->assertJsonPath('data.start_date', '2026-12-25');
         $this->assertDatabaseHas('trip_itineraries', ['id' => $itinId, 'clones_count' => 1]);
     }
+
+    public function test_map_pins_and_bbox_strictly_filter_by_viewport(): void
+    {
+        [$p1] = $this->seedSamplePois(); // 3 điểm tại Đà Lạt (~11.94, 108.44)
+
+        $dnPoi = VietnamPoi::create([
+            'external_id' => 'osm_danang_dragon_bridge_test',
+            'source' => 'osm',
+            'name' => 'Cầu Rồng Test Viewport',
+            'name_unaccent' => 'cau rong test viewport',
+            'province_slug' => 'da-nang',
+            'province_name' => 'Thành phố Đà Nẵng',
+            'lat' => 16.0611,
+            'lng' => 108.2275,
+            'poi_category' => 'attraction',
+            'estimated_cost_vnd' => 0,
+            'popularity_score' => 999.0,
+        ]);
+
+        // 1. Khi xem vùng bản đồ Đà Nẵng -> toàn bộ tọa độ trả về đều nằm gọn trong bbox Đà Nẵng, không lẫn Đà Lạt
+        $dnRes = $this->getJson('/api/v1/trip-planner/pois/map-pins?bbox=15.95,108.10,16.15,108.35&limit=50');
+        $dnRes->assertOk();
+        $dnItems = collect($dnRes->json('data'));
+        $this->assertGreaterThanOrEqual(1, $dnItems->count());
+        $this->assertTrue($dnItems->every(fn ($row) => $row['lat'] >= 15.95 && $row['lat'] <= 16.15 && $row['lng'] >= 108.10 && $row['lng'] <= 108.35));
+        $this->assertNotContains($p1->external_id, $dnItems->pluck('external_id')->all());
+
+        // 2. Khi chuyển sang vùng bản đồ Đà Lạt (truyền min_lat/max_lat rời) -> toàn bộ kết quả nằm gọn trong Đà Lạt, không lẫn Đà Nẵng
+        $dlRes = $this->getJson('/api/v1/trip-planner/pois/search?min_lat=11.80&min_lng=108.30&max_lat=12.05&max_lng=108.60&per_page=30');
+        $dlRes->assertOk();
+        $dlItems = collect($dlRes->json('data'));
+        $this->assertGreaterThanOrEqual(3, $dlItems->count());
+        $this->assertTrue($dlItems->every(fn ($row) => $row['lat'] >= 11.80 && $row['lat'] <= 12.05 && $row['lng'] >= 108.30 && $row['lng'] <= 108.60));
+        $this->assertNotContains($dnPoi->external_id, $dlItems->pluck('external_id')->all());
+    }
 }

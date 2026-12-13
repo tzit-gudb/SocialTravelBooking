@@ -36,6 +36,10 @@ class TripPlannerController extends Controller
             'smart_group' => ['nullable', 'string', 'in:destination,food,cafe,nightlife,stay'],
             'source' => ['nullable', 'string', 'in:osm,stb_service,custom'],
             'bbox' => ['nullable', 'string', 'max:100'],
+            'min_lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'min_lng' => ['nullable', 'numeric', 'between:-180,180'],
+            'max_lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'max_lng' => ['nullable', 'numeric', 'between:-180,180'],
             'near_lat' => ['nullable', 'numeric', 'between:7,24.5'],
             'near_lng' => ['nullable', 'numeric', 'between:101.5,111'],
             'radius_m' => ['nullable', 'integer', 'min:50', 'max:5000'],
@@ -48,6 +52,31 @@ class TripPlannerController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Tìm kiếm địa điểm thành công.',
+            'data' => $result['items'],
+            'meta' => $result['meta'],
+        ]);
+    }
+
+    public function mapPins(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'q' => ['nullable', 'string', 'max:120'],
+            'province_slug' => ['nullable', 'string', 'max:80'],
+            'poi_category' => ['nullable', 'string', 'max:40'],
+            'smart_group' => ['nullable', 'string', 'in:destination,food,cafe,nightlife,stay'],
+            'bbox' => ['nullable', 'string', 'max:100'],
+            'min_lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'min_lng' => ['nullable', 'numeric', 'between:-180,180'],
+            'max_lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'max_lng' => ['nullable', 'numeric', 'between:-180,180'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:2000'],
+        ]);
+
+        $result = $this->tripService->getMapPins($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Lấy điểm bản đồ thành công.',
             'data' => $result['items'],
             'meta' => $result['meta'],
         ]);

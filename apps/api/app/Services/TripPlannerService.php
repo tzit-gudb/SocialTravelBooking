@@ -8,6 +8,7 @@ use App\Models\TripItineraryItem;
 use App\Models\User;
 use App\Models\VietnamPoi;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -58,7 +59,105 @@ class TripPlannerService
     public function searchPois(array $filters): array
     {
         $query = VietnamPoi::query();
+        $this->applyPoiFilters($query, $filters);
 
+        $perPage = max(1, min(60, (int) ($filters['per_page'] ?? 20)));
+
+        $paginator = $query
+            ->orderByRaw("CASE WHEN source = 'stb_service' THEN 0 ELSE 1 END ASC")
+            ->orderByDesc('popularity_score')
+            ->orderBy('id')
+            ->paginate($perPage);
+
+        return [
+            'items' => collect($paginator->items())->map(fn (VietnamPoi $poi) => $this->formatPoi($poi))->values()->all(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ];
+    }
+
+    /**
+     * Endpoint siêu nhẹ trả toàn bộ điểm POI trong khung nhìn bản đồ (tối đa 2.000 điểm / khung nhìn)
+     * để render mượt WebGL Clustering + tương tác bấm trực tiếp trên bản đồ MapLibre GL JS.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{items: array<int, array<string, mixed>>, meta: array<string, mixed>}
+     */
+    public function getMapPins(array $filters): array
+    {
+        $query = VietnamPoi::query();
+        $this->applyPoiFilters($query, $filters);
+
+        $totalInBbox = (clone $query)->count();
+        $limit = max(1, min(2000, (int) ($filters['limit'] ?? 1200)));
+
+        $rows = $query
+            ->select([
+                'id',
+                'external_id',
+                'source',
+                'service_id',
+                'name',
+                'province_slug',
+                'province_name',
+                'address',
+                'lat',
+                'lng',
+                'poi_category',
+                'price_source',
+                'estimated_cost_vnd',
+                'estimated_duration_min',
+                'image_url',
+                'popularity_score',
+            ])
+            ->orderByRaw("CASE WHEN source = 'stb_service' THEN 0 ELSE 1 END ASC")
+            ->orderByDesc('popularity_score')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+
+        $items = $rows->map(fn (VietnamPoi $poi) => [
+            'id' => $poi->id,
+            'external_id' => $poi->external_id,
+            'source' => $poi->source,
+            'service_id' => $poi->service_id,
+            'is_bookable_stb' => $poi->service_id !== null,
+            'name' => $poi->name,
+            'province_slug' => $poi->province_slug,
+            'province_name' => $poi->province_name,
+            'address' => $poi->address,
+            'lat' => (float) $poi->lat,
+            'lng' => (float) $poi->lng,
+            'poi_category' => $poi->poi_category,
+            'price_source' => $poi->price_source,
+            'estimated_cost_vnd' => (int) $poi->estimated_cost_vnd,
+            'estimated_duration_min' => (int) $poi->estimated_duration_min,
+            'image_url' => $poi->image_url,
+            'popularity_score' => round((float) $poi->popularity_score, 2),
+        ])->values()->all();
+
+        return [
+            'items' => $items,
+            'meta' => [
+                'total_in_bbox' => $totalInBbox,
+                'returned' => count($items),
+                'limit' => $limit,
+            ],
+        ];
+    }
+
+    /**
+     * Áp dụng thống nhất bộ lọc POI (bbox chuỗi hoặc min_lat/max_lat rời, smart_group, near_lat/lng, tìm kiếm không dấu).
+     *
+     * @param  Builder<VietnamPoi>  $query
+     * @param  array<string, mixed>  $filters
+     */
+    private function applyPoiFilters($query, array $filters): void
+    {
         if (! empty($filters['province_slug'])) {
             $query->where('province_slug', (string) $filters['province_slug']);
         }
@@ -95,15 +194,32 @@ class TripPlannerService
                 ->whereBetween('lng', [$nLng - $dDeg * 1.1, $nLng + $dDeg * 1.1]);
         }
 
-        // Lọc theo bounding box của bản đồ: min_lat,min_lng,max_lat,max_lng
+        // Lọc theo bounding box của bản đồ: hỗ trợ cả bbox="min_lat,min_lng,max_lat,max_lng" lẫn 4 tham số rời
+        $minLat = null;
+        $minLng = null;
+        $maxLat = null;
+        $maxLng = null;
+
         if (! empty($filters['bbox']) && is_string($filters['bbox'])) {
             $parts = array_map('trim', explode(',', $filters['bbox']));
             if (count($parts) === 4) {
                 [$minLat, $minLng, $maxLat, $maxLng] = array_map('floatval', $parts);
-                if ($minLat <= $maxLat && $minLng <= $maxLng) {
-                    $query->whereBetween('lat', [$minLat, $maxLat])
-                        ->whereBetween('lng', [$minLng, $maxLng]);
-                }
+            }
+        } elseif (
+            isset($filters['min_lat'], $filters['min_lng'], $filters['max_lat'], $filters['max_lng'])
+            && $filters['min_lat'] !== '' && $filters['min_lng'] !== ''
+            && $filters['max_lat'] !== '' && $filters['max_lng'] !== ''
+        ) {
+            $minLat = (float) $filters['min_lat'];
+            $minLng = (float) $filters['min_lng'];
+            $maxLat = (float) $filters['max_lat'];
+            $maxLng = (float) $filters['max_lng'];
+        }
+
+        if ($minLat !== null && $minLng !== null && $maxLat !== null && $maxLng !== null) {
+            if ($minLat <= $maxLat && $minLng <= $maxLng) {
+                $query->whereBetween('lat', [$minLat, $maxLat])
+                    ->whereBetween('lng', [$minLng, $maxLng]);
             }
         }
 
@@ -117,24 +233,6 @@ class TripPlannerService
                     ->orWhere('address', $likeOp, '%'.$q.'%');
             });
         }
-
-        $perPage = max(1, min(60, (int) ($filters['per_page'] ?? 20)));
-
-        $paginator = $query
-            ->orderByRaw("CASE WHEN source = 'stb_service' THEN 0 ELSE 1 END ASC")
-            ->orderByDesc('popularity_score')
-            ->orderBy('id')
-            ->paginate($perPage);
-
-        return [
-            'items' => collect($paginator->items())->map(fn (VietnamPoi $poi) => $this->formatPoi($poi))->values()->all(),
-            'meta' => [
-                'current_page' => $paginator->currentPage(),
-                'last_page' => $paginator->lastPage(),
-                'per_page' => $paginator->perPage(),
-                'total' => $paginator->total(),
-            ],
-        ];
     }
 
     /**
