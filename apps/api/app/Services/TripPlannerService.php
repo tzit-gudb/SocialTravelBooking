@@ -1,0 +1,844 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\SocialProfile;
+use App\Models\TripItinerary;
+use App\Models\TripItineraryItem;
+use App\Models\User;
+use App\Models\VietnamPoi;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+
+class TripPlannerService
+{
+    public function __construct(
+        private readonly AiClientService $aiClient,
+        private readonly HybridRoutingService $routingService,
+        private readonly SocialService $socialService,
+    ) {}
+
+    /**
+     * Metadata cho Trip Planner Studio (34 tỉnh NQ 202/2025/QH15 + hubs + taxonomy + map style + attributions).
+     *
+     * @return array<string, mixed>
+     */
+    public function getMeta(): array
+    {
+        $catalog = $this->loadGeoCatalog();
+
+        return [
+            'provinces' => $catalog['provinces_34'] ?? [],
+            'key_hubs' => $catalog['key_hubs'] ?? [],
+            'categories' => config('trip_planner.categories', []),
+            'vibe_tags' => config('trip_planner.vibe_tags', []),
+            'avoid_tags' => config('trip_planner.avoid_tags', []),
+            'map_config' => [
+                'style_url' => config('trip_planner.map_style_url'),
+                'attributions' => config('trip_planner.map_attributions', []),
+                'default_center' => ['lat' => 16.0544, 'lng' => 108.2022, 'zoom' => 5.4],
+            ],
+            'stats' => [
+                'total_pois' => VietnamPoi::query()->count(),
+                'stb_services_synced' => VietnamPoi::query()->where('source', 'stb_service')->count(),
+            ],
+        ];
+    }
+
+    /**
+     * Tìm kiếm POI trên toàn Việt Nam (theo từ khóa không dấu, tỉnh, hub, danh mục, source, bbox map viewport).
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function searchPois(array $filters): array
+    {
+        $query = VietnamPoi::query();
+
+        if (! empty($filters['province_slug'])) {
+            $query->where('province_slug', (string) $filters['province_slug']);
+        }
+        if (! empty($filters['sub_location_slug'])) {
+            $query->where('sub_location_slug', (string) $filters['sub_location_slug']);
+        }
+        if (! empty($filters['poi_category'])) {
+            $query->where('poi_category', (string) $filters['poi_category']);
+        }
+        if (! empty($filters['source'])) {
+            $query->where('source', (string) $filters['source']);
+        }
+
+        // Lọc theo bounding box của bản đồ: min_lat,min_lng,max_lat,max_lng
+        if (! empty($filters['bbox']) && is_string($filters['bbox'])) {
+            $parts = array_map('trim', explode(',', $filters['bbox']));
+            if (count($parts) === 4) {
+                [$minLat, $minLng, $maxLat, $maxLng] = array_map('floatval', $parts);
+                if ($minLat <= $maxLat && $minLng <= $maxLng) {
+                    $query->whereBetween('lat', [$minLat, $maxLat])
+                        ->whereBetween('lng', [$minLng, $maxLng]);
+                }
+            }
+        }
+
+        $q = trim((string) ($filters['q'] ?? ''));
+        if ($q !== '') {
+            $qUnaccent = Str::lower(Str::ascii($q));
+            $likeOp = DB::getDriverName() === 'pgsql' ? 'ilike' : 'like';
+            $query->where(function ($sub) use ($q, $qUnaccent, $likeOp) {
+                $sub->where('name_unaccent', $likeOp, '%'.$qUnaccent.'%')
+                    ->orWhere('name', $likeOp, '%'.$q.'%')
+                    ->orWhere('address', $likeOp, '%'.$q.'%');
+            });
+        }
+
+        $perPage = max(1, min(60, (int) ($filters['per_page'] ?? 20)));
+
+        $paginator = $query
+            ->orderByRaw("CASE WHEN source = 'stb_service' THEN 0 ELSE 1 END ASC")
+            ->orderByDesc('popularity_score')
+            ->orderBy('id')
+            ->paginate($perPage);
+
+        return [
+            'items' => collect($paginator->items())->map(fn (VietnamPoi $poi) => $this->formatPoi($poi))->values()->all(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ];
+    }
+
+    /**
+     * Parse yêu cầu tiếng Việt qua AI #1.
+     *
+     * @return array<string, mixed>
+     */
+    public function parsePrompt(string $text): array
+    {
+        $res = $this->aiClient->parseTripPrompt($text);
+        if ($res === null) {
+            throw new HttpException(503, 'Dịch vụ AI Trip Planner hiện đang bận hoặc chưa sẵn sàng. Vui lòng thử lại sau.');
+        }
+
+        return $res;
+    }
+
+    /**
+     * Sinh lịch trình bằng AI tự huấn luyện (#1 NLU -> #2 CatBoost -> #3 TOPTW-B) + HybridRoutingService OSRM polyline.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function generateWithAi(User $user, array $input): array
+    {
+        $payload = [];
+        if (! empty($input['prompt'])) {
+            $payload['prompt'] = (string) $input['prompt'];
+        }
+
+        $overrideKeys = [
+            'province_slug',
+            'hub_slug',
+            'days_count',
+            'travelers_count',
+            'budget_vnd',
+            'max_pois_per_day',
+            'group_type',
+            'pace',
+            'vibe_tags',
+            'avoid_tags',
+            'budget_flex_pct',
+        ];
+        $overrides = [];
+        foreach ($overrideKeys as $key) {
+            if (array_key_exists($key, $input) && $input[$key] !== null && $input[$key] !== '') {
+                $overrides[$key] = $input[$key];
+            }
+        }
+        if ($overrides !== []) {
+            $payload['overrides'] = $overrides;
+        }
+
+        $aiResult = $this->aiClient->generateTripItinerary($payload);
+        if ($aiResult === null) {
+            throw new HttpException(503, 'Không thể kết nối AI Trip Planner để tạo lịch trình. Vui lòng thử lại sau.');
+        }
+
+        $parsed = $aiResult['parsed'] ?? [];
+        $days = $aiResult['days'] ?? [];
+        $stayAnchor = $aiResult['stay_anchor'] ?? null;
+
+        // Ánh xạ external_id -> bản ghi thật trong PostgreSQL vietnam_pois (để lấy poi_id, service_id, image_url mới nhất)
+        $extIds = [];
+        foreach ($days as $day) {
+            foreach (($day['items'] ?? []) as $st) {
+                if (! empty($st['external_id'])) {
+                    $extIds[] = (string) $st['external_id'];
+                }
+            }
+        }
+        if (is_array($stayAnchor) && ! empty($stayAnchor['external_id'])) {
+            $extIds[] = (string) $stayAnchor['external_id'];
+        }
+        $poisByExt = $extIds !== []
+            ? VietnamPoi::query()->whereIn('external_id', array_values(array_unique($extIds)))->get()->keyBy('external_id')
+            : collect();
+
+        $flatItems = [];
+        foreach ($days as $day) {
+            $dayNum = (int) ($day['day_number'] ?? 1);
+            $sort = 1;
+            foreach (($day['items'] ?? []) as $st) {
+                $ext = (string) ($st['external_id'] ?? '');
+                /** @var VietnamPoi|null $dbPoi */
+                $dbPoi = $ext !== '' ? $poisByExt->get($ext) : null;
+
+                $flatItems[] = [
+                    'day_number' => $dayNum,
+                    'sort_order' => $sort++,
+                    'time_slot' => (string) ($st['time_slot'] ?? 'morning'),
+                    'start_time' => $st['start_time'] ?? null,
+                    'duration_min' => (int) ($st['duration_min'] ?? $dbPoi?->estimated_duration_min ?? 60),
+                    'poi_id' => $dbPoi?->id,
+                    'service_id' => $dbPoi?->service_id ?? ($st['service_id'] ?? null),
+                    'external_id' => $ext !== '' ? $ext : null,
+                    'custom_name' => (string) ($st['name'] ?? $dbPoi?->name ?? 'Địa điểm'),
+                    'address' => $dbPoi?->address ?? ($st['address'] ?? null),
+                    'lat' => (float) ($st['lat'] ?? $dbPoi?->lat ?? 0),
+                    'lng' => (float) ($st['lng'] ?? $dbPoi?->lng ?? 0),
+                    'poi_category' => (string) ($st['poi_category'] ?? $dbPoi?->poi_category ?? 'attraction'),
+                    'price_source' => (string) ($st['price_source'] ?? $dbPoi?->price_source ?? 'ai_estimated'),
+                    'estimated_cost_vnd' => max(0, (int) ($st['estimated_cost_vnd'] ?? $dbPoi?->estimated_cost_vnd ?? 0)),
+                    'estimated_cost_low_vnd' => isset($st['estimated_cost_low_vnd']) ? (int) $st['estimated_cost_low_vnd'] : $dbPoi?->estimated_cost_low_vnd,
+                    'estimated_cost_high_vnd' => isset($st['estimated_cost_high_vnd']) ? (int) $st['estimated_cost_high_vnd'] : $dbPoi?->estimated_cost_high_vnd,
+                    'image_url' => $dbPoi?->image_url ?? ($st['image_url'] ?? null),
+                    'notes' => null,
+                    'ai_reason' => $st['ai_reason'] ?? null,
+                ];
+            }
+        }
+
+        // Bổ sung gợi ý lưu trú vào cuối ngày 1 nếu chuyến đi >= 2 ngày
+        if (is_array($stayAnchor) && ! empty($stayAnchor['name'])) {
+            $stayExt = (string) ($stayAnchor['external_id'] ?? '');
+            /** @var VietnamPoi|null $stayPoi */
+            $stayPoi = $stayExt !== '' ? $poisByExt->get($stayExt) : null;
+            $flatItems[] = [
+                'day_number' => 1,
+                'sort_order' => 99,
+                'time_slot' => 'stay',
+                'start_time' => '21:30',
+                'duration_min' => 60,
+                'poi_id' => $stayPoi?->id,
+                'service_id' => $stayPoi?->service_id ?? ($stayAnchor['service_id'] ?? null),
+                'external_id' => $stayExt !== '' ? $stayExt : null,
+                'custom_name' => (string) $stayAnchor['name'],
+                'address' => $stayPoi?->address ?? ($stayAnchor['address'] ?? null),
+                'lat' => (float) $stayAnchor['lat'],
+                'lng' => (float) $stayAnchor['lng'],
+                'poi_category' => $stayPoi?->poi_category ?? 'stay',
+                'price_source' => (string) ($stayAnchor['price_source'] ?? 'ai_estimated'),
+                'estimated_cost_vnd' => max(0, (int) ($stayAnchor['total_stay_cost_vnd'] ?? $stayAnchor['nightly_cost_vnd'] ?? 0)),
+                'estimated_cost_low_vnd' => null,
+                'estimated_cost_high_vnd' => null,
+                'image_url' => $stayPoi?->image_url ?? ($stayAnchor['image_url'] ?? null),
+                'notes' => sprintf(
+                    'Lưu trú gợi ý (%d phòng × %d đêm)',
+                    (int) ($stayAnchor['rooms'] ?? 1),
+                    (int) ($stayAnchor['nights'] ?? 1)
+                ),
+                'ai_reason' => 'Điểm lưu trú trung tâm phù hợp ngân sách & nhóm du lịch',
+            ];
+        }
+
+        $provSlug = (string) ($parsed['province_slug'] ?? $input['province_slug'] ?? 'da-nang');
+        $provName = (string) ($parsed['province_name'] ?? $this->resolveProvinceName($provSlug));
+        $daysCount = max(1, (int) ($parsed['days_count'] ?? 2));
+        $title = ! empty($input['title'])
+            ? (string) $input['title']
+            : sprintf('Khám phá %s %dN%dĐ', str_replace(['Thành phố ', 'Tỉnh '], '', $provName), $daysCount, max(0, $daysCount - 1));
+
+        $save = array_key_exists('save', $input) ? (bool) $input['save'] : true;
+        if (! $save) {
+            return [
+                'saved' => false,
+                'parsed' => $parsed,
+                'summary' => $aiResult['summary'] ?? [],
+                'stay_anchor' => $stayAnchor,
+                'items' => $flatItems,
+                'latency_breakdown_ms' => $aiResult['latency_breakdown_ms'] ?? [],
+            ];
+        }
+
+        $itinerary = $this->createItinerary($user, [
+            'title' => $title,
+            'province_slug' => $provSlug,
+            'province_name' => $provName,
+            'hub_slug' => $parsed['hub_slug'] ?? null,
+            'start_date' => $input['start_date'] ?? null,
+            'days_count' => $daysCount,
+            'travelers_count' => max(1, (int) ($parsed['travelers_count'] ?? 2)),
+            'group_type' => (string) ($parsed['group_type'] ?? 'friends'),
+            'budget_vnd' => isset($parsed['budget_vnd']) ? (int) $parsed['budget_vnd'] : null,
+            'pace' => (string) ($parsed['pace'] ?? 'moderate'),
+            'preferences' => [
+                'vibe_tags' => $parsed['vibe_tags'] ?? [],
+                'avoid_tags' => $parsed['avoid_tags'] ?? [],
+                'max_pois_per_day' => $parsed['max_pois_per_day'] ?? null,
+            ],
+            'origin_mode' => 'ai_generated',
+            'ai_prompt' => $input['prompt'] ?? null,
+            'items' => $flatItems,
+        ]);
+
+        return [
+            'saved' => true,
+            'itinerary' => $this->formatItinerary($itinerary),
+            'parsed' => $parsed,
+            'ai_summary' => $aiResult['summary'] ?? [],
+            'latency_breakdown_ms' => $aiResult['latency_breakdown_ms'] ?? [],
+        ];
+    }
+
+    /**
+     * Gợi ý 5 địa điểm thay thế gần cung đường nhất (ưu tiên AI #2+#3, có fallback PostgreSQL nếu AI service tắt).
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function suggestAlternatives(array $input): array
+    {
+        $aiRes = $this->aiClient->suggestTripAlternatives($input);
+        if (is_array($aiRes) && isset($aiRes['alternatives'])) {
+            $extIds = collect($aiRes['alternatives'])->pluck('external_id')->filter()->values()->all();
+            $dbPois = $extIds !== []
+                ? VietnamPoi::query()->whereIn('external_id', $extIds)->get()->keyBy('external_id')
+                : collect();
+
+            $enriched = collect($aiRes['alternatives'])->map(function (array $alt) use ($dbPois) {
+                $dbPoi = ! empty($alt['external_id']) ? $dbPois->get($alt['external_id']) : null;
+                $alt['poi_id'] = $dbPoi?->id;
+                $alt['service_id'] = $dbPoi?->service_id ?? ($alt['service_id'] ?? null);
+                $alt['image_url'] = $dbPoi?->image_url ?? ($alt['image_url'] ?? null);
+                $alt['address'] = $dbPoi?->address ?? ($alt['address'] ?? null);
+
+                return $alt;
+            })->values()->all();
+
+            return [
+                'source' => 'ai_service',
+                'alternatives' => $enriched,
+                'latency_ms' => $aiRes['latency_ms'] ?? 0,
+            ];
+        }
+
+        // Fallback PostgreSQL theo khoảng cách Haversine khi AI service chưa bật
+        $prov = (string) $input['province_slug'];
+        $cat = (string) ($input['poi_category'] ?? 'attraction');
+        $curLat = (float) $input['current_lat'];
+        $curLng = (float) $input['current_lng'];
+        $excludeExt = array_values((array) ($input['exclude_external_ids'] ?? []));
+        $limit = max(1, min(10, (int) ($input['limit'] ?? 5)));
+        $curCost = (int) ($input['current_cost_vnd'] ?? 0);
+
+        $cands = VietnamPoi::query()
+            ->where('province_slug', $prov)
+            ->where('poi_category', $cat)
+            ->when($excludeExt !== [], fn ($q) => $q->whereNotIn('external_id', $excludeExt))
+            ->orderByDesc('popularity_score')
+            ->limit(80)
+            ->get();
+
+        $ranked = $cands->map(function (VietnamPoi $poi) use ($curLat, $curLng, $curCost) {
+            $km = round($this->routingService->haversineKm($curLat, $curLng, (float) $poi->lat, (float) $poi->lng) * 1.32, 2);
+
+            return [
+                'poi_id' => $poi->id,
+                'external_id' => $poi->external_id,
+                'source' => $poi->source,
+                'service_id' => $poi->service_id,
+                'name' => $poi->name,
+                'address' => $poi->address,
+                'poi_category' => $poi->poi_category,
+                'sub_category' => $poi->sub_category,
+                'lat' => (float) $poi->lat,
+                'lng' => (float) $poi->lng,
+                'image_url' => $poi->image_url,
+                'duration_min' => (int) $poi->estimated_duration_min,
+                'estimated_cost_vnd' => (int) $poi->estimated_cost_vnd,
+                'estimated_cost_low_vnd' => $poi->estimated_cost_low_vnd,
+                'estimated_cost_high_vnd' => $poi->estimated_cost_high_vnd,
+                'price_source' => $poi->price_source,
+                'cost_confidence' => $poi->cost_confidence,
+                'detour_km' => $km,
+                'cost_diff_vnd' => (int) $poi->estimated_cost_vnd - $curCost,
+                'ai2_score' => round((float) $poi->popularity_score, 3),
+                'ai_reason' => sprintf('Cùng danh mục · cách điểm hiện tại ~%.1f km', $km),
+            ];
+        })->sortBy('detour_km')->take($limit)->values()->all();
+
+        return [
+            'source' => 'db_fallback',
+            'alternatives' => $ranked,
+            'latency_ms' => 0,
+        ];
+    }
+
+    /**
+     * Danh sách lịch trình của tôi.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listUserItineraries(User $user): array
+    {
+        return TripItinerary::query()
+            ->where('user_id', $user->id)
+            ->withCount('items')
+            ->latest('updated_at')
+            ->limit(50)
+            ->get()
+            ->map(fn (TripItinerary $it) => [
+                'id' => $it->id,
+                'title' => $it->title,
+                'province_slug' => $it->province_slug,
+                'province_name' => $it->province_name,
+                'hub_slug' => $it->hub_slug,
+                'start_date' => $it->start_date?->format('Y-m-d'),
+                'days_count' => $it->days_count,
+                'travelers_count' => $it->travelers_count,
+                'group_type' => $it->group_type,
+                'budget_vnd' => $it->budget_vnd,
+                'origin_mode' => $it->origin_mode,
+                'total_estimated_cost_vnd' => $it->total_estimated_cost_vnd,
+                'total_distance_km' => round((float) $it->total_distance_km, 2),
+                'total_travel_minutes' => $it->total_travel_minutes,
+                'items_count' => (int) $it->items_count,
+                'is_public' => (bool) $it->is_public,
+                'shared_post_id' => $it->shared_post_id,
+                'updated_at' => $it->updated_at?->toIso8601String(),
+            ])
+            ->all();
+    }
+
+    /**
+     * Tạo mới một lịch trình (thủ công hoặc từ bản nháp AI) + tính tuyến đường & tổng chi phí.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function createItinerary(User $user, array $data): TripItinerary
+    {
+        $itinerary = DB::transaction(function () use ($user, $data) {
+            $provSlug = (string) $data['province_slug'];
+            $itinerary = TripItinerary::query()->create([
+                'user_id' => $user->id,
+                'title' => (string) $data['title'],
+                'province_slug' => $provSlug,
+                'province_name' => (string) ($data['province_name'] ?? $this->resolveProvinceName($provSlug)),
+                'hub_slug' => $data['hub_slug'] ?? null,
+                'start_date' => $data['start_date'] ?? null,
+                'days_count' => max(1, (int) ($data['days_count'] ?? 2)),
+                'travelers_count' => max(1, (int) ($data['travelers_count'] ?? 2)),
+                'group_type' => (string) ($data['group_type'] ?? 'friends'),
+                'budget_vnd' => isset($data['budget_vnd']) ? (int) $data['budget_vnd'] : null,
+                'pace' => (string) ($data['pace'] ?? 'moderate'),
+                'preferences' => $data['preferences'] ?? [],
+                'origin_mode' => (string) ($data['origin_mode'] ?? 'manual'),
+                'ai_prompt' => $data['ai_prompt'] ?? null,
+                'is_public' => (bool) ($data['is_public'] ?? false),
+            ]);
+
+            if (! empty($data['items']) && is_array($data['items'])) {
+                $this->replaceItineraryItems($itinerary, $data['items']);
+            }
+
+            $this->recalculateTotalCost($itinerary);
+
+            return $itinerary;
+        });
+
+        return $this->routingService->recalculateItinerary($itinerary);
+    }
+
+    /**
+     * Xem chi tiết 1 lịch trình của chủ sở hữu (hoặc công khai nếu $requireOwner = false).
+     */
+    public function getItinerary(int $id, ?User $viewer, bool $requireOwner = true): TripItinerary
+    {
+        $itinerary = TripItinerary::query()->with(['items', 'user'])->find($id);
+        if (! $itinerary) {
+            throw new NotFoundHttpException('Không tìm thấy lịch trình du lịch.');
+        }
+
+        if ($requireOwner) {
+            if (! $viewer || $itinerary->user_id !== $viewer->id) {
+                throw new AccessDeniedHttpException('Bạn không có quyền truy cập lịch trình này.');
+            }
+        } elseif (! $itinerary->is_public && (! $viewer || $itinerary->user_id !== $viewer->id)) {
+            throw new AccessDeniedHttpException('Lịch trình này chưa được chia sẻ công khai.');
+        }
+
+        return $itinerary;
+    }
+
+    /**
+     * Cập nhật metadata & đồng bộ toàn bộ items của lịch trình (thêm/xóa/đổi thứ tự/sửa chi phí) + tính lại route.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function updateItinerary(User $user, int $id, array $data): TripItinerary
+    {
+        $itinerary = $this->getItinerary($id, $user, true);
+
+        DB::transaction(function () use ($itinerary, $data) {
+            $updatable = [
+                'title',
+                'province_slug',
+                'province_name',
+                'hub_slug',
+                'start_date',
+                'days_count',
+                'travelers_count',
+                'group_type',
+                'budget_vnd',
+                'pace',
+                'preferences',
+                'is_public',
+            ];
+            $patch = [];
+            foreach ($updatable as $field) {
+                if (array_key_exists($field, $data)) {
+                    $patch[$field] = $data[$field];
+                }
+            }
+            if (isset($patch['province_slug']) && empty($patch['province_name'])) {
+                $patch['province_name'] = $this->resolveProvinceName((string) $patch['province_slug']);
+            }
+            if ($patch !== []) {
+                $itinerary->fill($patch)->save();
+            }
+
+            if (array_key_exists('items', $data) && is_array($data['items'])) {
+                $this->replaceItineraryItems($itinerary, $data['items']);
+            }
+
+            $this->recalculateTotalCost($itinerary);
+        });
+
+        return $this->routingService->recalculateItinerary($itinerary);
+    }
+
+    public function deleteItinerary(User $user, int $id): void
+    {
+        $itinerary = $this->getItinerary($id, $user, true);
+        $itinerary->delete();
+    }
+
+    public function recalculateRoute(User $user, int $id): TripItinerary
+    {
+        $itinerary = $this->getItinerary($id, $user, true);
+        $this->recalculateTotalCost($itinerary);
+
+        return $this->routingService->recalculateItinerary($itinerary);
+    }
+
+    /**
+     * Chia sẻ lịch trình lên MXH SocialTravelBooking (`posts`) kèm kiểm duyệt tự động AI.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function shareToSocial(User $user, int $id, array $input): array
+    {
+        $itinerary = $this->getItinerary($id, $user, true);
+        $items = $itinerary->items()->get();
+
+        // Tự động khởi tạo hồ sơ MXH mặc định nếu người dùng chưa bật social_profile
+        $socialState = $this->socialService->getMyProfile($user);
+        if (! ($socialState['social_active'] ?? false)) {
+            $sugg = $socialState['suggestions'] ?? [];
+            $baseUsername = ($sugg['username'] ?? 'traveler_'.$user->id);
+            if (SocialProfile::query()->where('username', $baseUsername)->where('user_id', '!=', $user->id)->exists()) {
+                $baseUsername = Str::limit($baseUsername, 18, '').'_'.$user->id;
+            }
+            $this->socialService->setupOrUpdateProfile($user, [
+                'display_name' => $sugg['display_name'] ?? ('Traveler '.$user->id),
+                'username' => $baseUsername,
+                'bio' => 'Đam mê khám phá Việt Nam cùng SocialTravelBooking',
+            ]);
+            $user->refresh();
+        }
+
+        $caption = trim((string) ($input['caption'] ?? ''));
+        $lines = [];
+        if ($caption !== '') {
+            $lines[] = $caption;
+            $lines[] = '';
+        }
+        $lines[] = sprintf('🗺️ %s (%d ngày · %d người)', $itinerary->title, $itinerary->days_count, $itinerary->travelers_count);
+        $lines[] = sprintf(
+            '📍 %s · %.1f km · Dự trù ~%s đ',
+            $itinerary->province_name,
+            (float) $itinerary->total_distance_km,
+            number_format((int) $itinerary->total_estimated_cost_vnd, 0, ',', '.')
+        );
+
+        foreach ($items->groupBy('day_number') as $dayNum => $dayItems) {
+            $stopNames = $dayItems->take(5)->pluck('custom_name')->implode(' → ');
+            $lines[] = "Ngày {$dayNum}: {$stopNames}";
+        }
+
+        $provTag = Str::of($itinerary->province_slug)->replace('-', '')->value();
+        $lines[] = "#LichTrinhDuLich #SocialTravelBooking #{$provTag}";
+
+        $firstItem = $items->first();
+        $firstStbItem = $items->first(fn (TripItineraryItem $it) => $it->service_id !== null);
+        $mediaUrls = $items->pluck('image_url')->filter()->unique()->take(4)->values()->all();
+
+        $postPayload = [
+            'content' => implode("\n", $lines),
+            'location_name' => $itinerary->province_name,
+            'latitude' => $firstItem ? (float) $firstItem->lat : null,
+            'longitude' => $firstItem ? (float) $firstItem->lng : null,
+            'service_id' => $firstStbItem?->service_id,
+            'visibility' => (string) ($input['visibility'] ?? 'public'),
+            'media_urls' => $mediaUrls,
+            'tags' => ['LichTrinhDuLich', 'SocialTravelBooking', $provTag],
+        ];
+
+        $postResult = $this->socialService->createPost($user, $postPayload);
+        $postId = $postResult['id'] ?? $postResult['post']['id'] ?? null;
+
+        $itinerary->is_public = true;
+        if ($postId) {
+            $itinerary->shared_post_id = (int) $postId;
+        }
+        $itinerary->save();
+
+        return [
+            'itinerary' => $this->formatItinerary($itinerary->fresh(['items'])),
+            'post' => $postResult,
+        ];
+    }
+
+    /**
+     * Chuẩn hóa JSON trả về cho 1 TripItinerary kèm nhóm theo ngày.
+     *
+     * @return array<string, mixed>
+     */
+    public function formatItinerary(TripItinerary $itinerary): array
+    {
+        $items = $itinerary->relationLoaded('items')
+            ? $itinerary->items
+            : $itinerary->items()->get();
+
+        $formattedItems = $items->map(fn (TripItineraryItem $it) => [
+            'id' => $it->id,
+            'day_number' => $it->day_number,
+            'sort_order' => $it->sort_order,
+            'time_slot' => $it->time_slot,
+            'start_time' => $it->start_time,
+            'duration_min' => $it->duration_min,
+            'poi_id' => $it->poi_id,
+            'service_id' => $it->service_id,
+            'external_id' => $it->external_id,
+            'custom_name' => $it->custom_name,
+            'address' => $it->address,
+            'lat' => (float) $it->lat,
+            'lng' => (float) $it->lng,
+            'poi_category' => $it->poi_category,
+            'price_source' => $it->price_source,
+            'estimated_cost_vnd' => $it->estimated_cost_vnd,
+            'estimated_cost_low_vnd' => $it->estimated_cost_low_vnd,
+            'estimated_cost_high_vnd' => $it->estimated_cost_high_vnd,
+            'image_url' => $it->image_url,
+            'notes' => $it->notes,
+            'distance_from_prev_km' => round((float) $it->distance_from_prev_km, 2),
+            'travel_minutes_from_prev' => (int) $it->travel_minutes_from_prev,
+            'route_geometry' => $it->route_geometry,
+            'route_source' => $it->route_source,
+            'ai_reason' => $it->ai_reason,
+            'is_bookable_stb' => $it->service_id !== null,
+        ])->values()->all();
+
+        $daysGrouped = [];
+        for ($d = 1; $d <= max(1, (int) $itinerary->days_count); $d++) {
+            $dayStops = array_values(array_filter($formattedItems, fn ($x) => (int) $x['day_number'] === $d));
+            $daysGrouped[] = [
+                'day_number' => $d,
+                'total_km' => round(array_sum(array_column($dayStops, 'distance_from_prev_km')), 2),
+                'total_travel_minutes' => (int) array_sum(array_column($dayStops, 'travel_minutes_from_prev')),
+                'items' => $dayStops,
+            ];
+        }
+
+        return [
+            'id' => $itinerary->id,
+            'user_id' => $itinerary->user_id,
+            'title' => $itinerary->title,
+            'province_slug' => $itinerary->province_slug,
+            'province_name' => $itinerary->province_name,
+            'hub_slug' => $itinerary->hub_slug,
+            'start_date' => $itinerary->start_date?->format('Y-m-d'),
+            'days_count' => $itinerary->days_count,
+            'travelers_count' => $itinerary->travelers_count,
+            'group_type' => $itinerary->group_type,
+            'budget_vnd' => $itinerary->budget_vnd,
+            'pace' => $itinerary->pace,
+            'preferences' => $itinerary->preferences ?? [],
+            'origin_mode' => $itinerary->origin_mode,
+            'ai_prompt' => $itinerary->ai_prompt,
+            'total_estimated_cost_vnd' => $itinerary->total_estimated_cost_vnd,
+            'total_distance_km' => round((float) $itinerary->total_distance_km, 2),
+            'total_travel_minutes' => $itinerary->total_travel_minutes,
+            'is_public' => (bool) $itinerary->is_public,
+            'shared_post_id' => $itinerary->shared_post_id,
+            'days' => $daysGrouped,
+            'items' => $formattedItems,
+            'attributions' => config('trip_planner.map_attributions', []),
+            'created_at' => $itinerary->created_at?->toIso8601String(),
+            'updated_at' => $itinerary->updated_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatPoi(VietnamPoi $poi): array
+    {
+        return [
+            'id' => $poi->id,
+            'external_id' => $poi->external_id,
+            'source' => $poi->source,
+            'service_id' => $poi->service_id,
+            'is_bookable_stb' => $poi->service_id !== null,
+            'name' => $poi->name,
+            'province_slug' => $poi->province_slug,
+            'province_name' => $poi->province_name,
+            'sub_location_slug' => $poi->sub_location_slug,
+            'address' => $poi->address,
+            'lat' => (float) $poi->lat,
+            'lng' => (float) $poi->lng,
+            'poi_category' => $poi->poi_category,
+            'sub_category' => $poi->sub_category,
+            'vibe_tags' => $poi->vibe_tags ?? [],
+            'suitable_slots' => $poi->suitable_slots ?? [],
+            'opening_hours_raw' => $poi->opening_hours_raw,
+            'price_source' => $poi->price_source,
+            'cost_confidence' => $poi->cost_confidence,
+            'estimated_cost_vnd' => (int) $poi->estimated_cost_vnd,
+            'estimated_cost_low_vnd' => $poi->estimated_cost_low_vnd,
+            'estimated_cost_high_vnd' => $poi->estimated_cost_high_vnd,
+            'estimated_duration_min' => (int) $poi->estimated_duration_min,
+            'popularity_score' => round((float) $poi->popularity_score, 4),
+            'rating_score' => $poi->rating_score,
+            'image_url' => $poi->image_url,
+            'description' => $poi->description,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    private function replaceItineraryItems(TripItinerary $itinerary, array $items): void
+    {
+        $itinerary->items()->delete();
+        $dayCounters = [];
+
+        foreach ($items as $raw) {
+            $dayNum = max(1, min(14, (int) ($raw['day_number'] ?? 1)));
+            $dayCounters[$dayNum] = ($dayCounters[$dayNum] ?? 0) + 1;
+            $sortOrder = isset($raw['sort_order']) ? (int) $raw['sort_order'] : $dayCounters[$dayNum];
+
+            TripItineraryItem::query()->create([
+                'itinerary_id' => $itinerary->id,
+                'day_number' => $dayNum,
+                'sort_order' => $sortOrder,
+                'time_slot' => (string) ($raw['time_slot'] ?? 'morning'),
+                'start_time' => ! empty($raw['start_time']) ? Str::limit((string) $raw['start_time'], 10, '') : null,
+                'duration_min' => max(15, min(600, (int) ($raw['duration_min'] ?? 60))),
+                'poi_id' => ! empty($raw['poi_id']) ? (int) $raw['poi_id'] : null,
+                'service_id' => ! empty($raw['service_id']) ? (int) $raw['service_id'] : null,
+                'external_id' => ! empty($raw['external_id']) ? Str::limit((string) $raw['external_id'], 120, '') : null,
+                'custom_name' => Str::limit((string) ($raw['custom_name'] ?? $raw['name'] ?? 'Địa điểm tùy chỉnh'), 255, ''),
+                'address' => ! empty($raw['address']) ? Str::limit((string) $raw['address'], 500, '') : null,
+                'lat' => round((float) $raw['lat'], 7),
+                'lng' => round((float) $raw['lng'], 7),
+                'poi_category' => Str::limit((string) ($raw['poi_category'] ?? 'attraction'), 40, ''),
+                'price_source' => Str::limit((string) ($raw['price_source'] ?? 'user_custom'), 40, ''),
+                'estimated_cost_vnd' => max(0, (int) ($raw['estimated_cost_vnd'] ?? 0)),
+                'estimated_cost_low_vnd' => isset($raw['estimated_cost_low_vnd']) ? max(0, (int) $raw['estimated_cost_low_vnd']) : null,
+                'estimated_cost_high_vnd' => isset($raw['estimated_cost_high_vnd']) ? max(0, (int) $raw['estimated_cost_high_vnd']) : null,
+                'image_url' => ! empty($raw['image_url']) ? (string) $raw['image_url'] : null,
+                'notes' => ! empty($raw['notes']) ? (string) $raw['notes'] : null,
+                'ai_reason' => ! empty($raw['ai_reason']) ? (string) $raw['ai_reason'] : null,
+            ]);
+        }
+
+        // Re-index sort_order gọn gàng 1..N trong mỗi ngày
+        $saved = $itinerary->items()->orderBy('day_number')->orderBy('sort_order')->orderBy('id')->get();
+        foreach ($saved->groupBy('day_number') as $dayItems) {
+            $seq = 1;
+            foreach ($dayItems as $item) {
+                if ((int) $item->sort_order !== $seq) {
+                    $item->sort_order = $seq;
+                    $item->save();
+                }
+                $seq++;
+            }
+        }
+    }
+
+    private function recalculateTotalCost(TripItinerary $itinerary): void
+    {
+        $trav = max(1, (int) $itinerary->travelers_count);
+        $total = 0;
+        foreach ($itinerary->items()->get() as $item) {
+            if ($item->time_slot === 'stay' || $item->poi_category === 'stay') {
+                $total += (int) $item->estimated_cost_vnd;
+            } else {
+                $total += ((int) $item->estimated_cost_vnd) * $trav;
+            }
+        }
+        $itinerary->total_estimated_cost_vnd = $total;
+        $itinerary->save();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function loadGeoCatalog(): array
+    {
+        $candidates = [
+            (string) config('trip_planner.geo_catalog_path'),
+            base_path('../../docs/ai-trip-planner/vietnam_geo_catalog.json'),
+        ];
+
+        foreach ($candidates as $path) {
+            if ($path !== '' && is_file($path)) {
+                $decoded = json_decode((string) file_get_contents($path), true);
+                if (is_array($decoded)) {
+                    return $decoded;
+                }
+            }
+        }
+
+        return ['provinces_34' => [], 'key_hubs' => []];
+    }
+
+    private function resolveProvinceName(string $slug): string
+    {
+        $catalog = $this->loadGeoCatalog();
+        foreach (($catalog['provinces_34'] ?? []) as $p) {
+            if (($p['slug'] ?? '') === $slug) {
+                return (string) $p['name'];
+            }
+        }
+
+        return Str::title(str_replace('-', ' ', $slug));
+    }
+}

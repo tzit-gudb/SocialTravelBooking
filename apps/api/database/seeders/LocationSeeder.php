@@ -41,11 +41,11 @@ class LocationSeeder extends Seeder
             ['name' => 'Tỉnh Hưng Yên', 'slug' => 'hung-yen', 'is_popular' => false, 'description' => 'Vùng đồng bằng Bắc Bộ (hợp nhất Thái Bình & Hưng Yên) với Phố Hiến và biển Cồn Vành.'],
             ['name' => 'Tỉnh Ninh Bình', 'slug' => 'ninh-binh', 'is_popular' => true, 'description' => 'Vùng đất Cố đô Hoa Lư (hợp nhất Hà Nam, Nam Định & Ninh Bình) với Quần thể Tràng An - Tam Cốc.'],
             ['name' => 'Tỉnh Quảng Trị', 'slug' => 'quang-tri', 'is_popular' => false, 'description' => 'Miền di sản hang động & lịch sử (hợp nhất Quảng Bình & Quảng Trị) với Phong Nha - Kẻ Bàng.'],
-            ['name' => 'Tỉnh Quảng Ngãi', 'slug' => 'quang-ngai', 'is_popular' => false, 'description' => 'Duyên hải Nam Trung Bộ (hợp nhất Bình Định & Quảng Ngãi) với Quy Nhơn - Kỳ Co và đảo Lý Sơn.'],
-            ['name' => 'Tỉnh Khánh Hòa', 'slug' => 'khanh-hoa', 'is_popular' => true, 'description' => 'Thủ phủ biển đảo Nam Trung Bộ (hợp nhất Ninh Thuận, Phú Yên & Khánh Hòa) với Nha Trang và Vĩnh Hy.'],
-            ['name' => 'Tỉnh Đắk Lắk', 'slug' => 'dak-lak', 'is_popular' => false, 'description' => 'Trái tim Tây Nguyên (hợp nhất Đắk Nông & Đắk Lắk) với văn hóa cồng chiêng, Buôn Ma Thuột và Hồ Tà Đùng.'],
-            ['name' => 'Tỉnh Lâm Đồng', 'slug' => 'lam-dong', 'is_popular' => true, 'description' => 'Kết nối cao nguyên và biển xanh (hợp nhất Bình Thuận & Lâm Đồng) với Đà Lạt và Mũi Né.'],
-            ['name' => 'Tỉnh Gia Lai', 'slug' => 'gia-lai', 'is_popular' => false, 'description' => 'Vùng đại ngàn Bắc Tây Nguyên (hợp nhất Kon Tum & Gia Lai) với Măng Đen và Biển Hồ Pleiku.'],
+            ['name' => 'Tỉnh Quảng Ngãi', 'slug' => 'quang-ngai', 'is_popular' => false, 'description' => 'Kết nối biển đảo và đại ngàn (hợp nhất Kon Tum & Quảng Ngãi) với đảo Lý Sơn và Măng Đen.'],
+            ['name' => 'Tỉnh Khánh Hòa', 'slug' => 'khanh-hoa', 'is_popular' => true, 'description' => 'Thủ phủ biển đảo Nam Trung Bộ (hợp nhất Ninh Thuận & Khánh Hòa) với Nha Trang và Vịnh Vĩnh Hy.'],
+            ['name' => 'Tỉnh Đắk Lắk', 'slug' => 'dak-lak', 'is_popular' => false, 'description' => 'Kết nối đại ngàn Tây Nguyên và duyên hải (hợp nhất Phú Yên & Đắk Lắk) với Buôn Ma Thuột và Tuy Hòa - Gành Đá Đĩa.'],
+            ['name' => 'Tỉnh Lâm Đồng', 'slug' => 'lam-dong', 'is_popular' => true, 'description' => 'Kết nối cao nguyên và biển xanh (hợp nhất Đắk Nông, Bình Thuận & Lâm Đồng) với Đà Lạt, Mũi Né và Hồ Tà Đùng.'],
+            ['name' => 'Tỉnh Gia Lai', 'slug' => 'gia-lai', 'is_popular' => false, 'description' => 'Kết nối Tây Nguyên và biển miền Trung (hợp nhất Bình Định & Gia Lai) với Quy Nhơn - Kỳ Co và Biển Hồ Pleiku.'],
             ['name' => 'Tỉnh Đồng Nai', 'slug' => 'dong-nai', 'is_popular' => false, 'description' => 'Cửa ngõ Đông Nam Bộ (hợp nhất Bình Phước & Đồng Nai) với Vườn quốc gia Cát Tiên và Bù Gia Mập.'],
             ['name' => 'Tỉnh Tây Ninh', 'slug' => 'tay-ninh', 'is_popular' => false, 'description' => 'Vùng đất Núi Bà Đen và sông Vàm Cỏ (hợp nhất Long An & Tây Ninh).'],
             ['name' => 'Tỉnh Vĩnh Long', 'slug' => 'vinh-long', 'is_popular' => false, 'description' => 'Xứ dừa và miệt vườn sông Tiền (hợp nhất Bến Tre, Trà Vinh & Vĩnh Long).'],
@@ -86,10 +86,12 @@ class LocationSeeder extends Seeder
             ['name' => 'Quần đảo Nam Du', 'slug' => 'nam-du', 'parent_slug' => 'an-giang', 'is_popular' => false, 'description' => 'Quần đảo hoang sơ với làn nước ngọc bích ở biển Tây Nam.'],
             ['name' => 'Châu Đốc - Trà Sư', 'slug' => 'chau-doc-tra-su', 'parent_slug' => 'an-giang', 'is_popular' => false, 'description' => 'Rừng tràm Trà Sư xanh mướt và Miếu Bà Chúa Xứ Núi Sam.'],
 
-            // Tỉnh Khánh Hòa (bao gồm Ninh Thuận, Phú Yên)
+            // Tỉnh Khánh Hòa (hợp nhất Ninh Thuận & Khánh Hòa)
             ['name' => 'Nha Trang', 'slug' => 'nha-trang', 'parent_slug' => 'khanh-hoa', 'is_popular' => true, 'description' => 'Vịnh biển đẹp hàng đầu thế giới với VinWonders và các đảo Hòn Mun, Hòn Tằm.'],
             ['name' => 'Vịnh Vĩnh Hy', 'slug' => 'vinh-hy', 'parent_slug' => 'khanh-hoa', 'is_popular' => true, 'description' => 'Một trong bốn vịnh biển đẹp nhất Việt Nam bên Vườn quốc gia Núi Chúa.'],
-            ['name' => 'Tuy Hòa - Gành Đá Đĩa', 'slug' => 'tuy-hoa-ganh-da-dia', 'parent_slug' => 'khanh-hoa', 'is_popular' => false, 'description' => 'Xứ hoa vàng cỏ xanh với danh thắng Gành Đá Đĩa và Mũi Điện.'],
+
+            // Tỉnh Đắk Lắk (hợp nhất Phú Yên & Đắk Lắk)
+            ['name' => 'Tuy Hòa - Gành Đá Đĩa', 'slug' => 'tuy-hoa-ganh-da-dia', 'parent_slug' => 'dak-lak', 'is_popular' => false, 'description' => 'Xứ hoa vàng cỏ xanh với danh thắng Gành Đá Đĩa và Mũi Điện.'],
 
             // Tỉnh Lào Cai (bao gồm Yên Bái)
             ['name' => 'Sa Pa', 'slug' => 'sa-pa', 'parent_slug' => 'lao-cai', 'is_popular' => true, 'description' => 'Thị xã trong mây dưới chân đỉnh Fansipan, ruộng bậc thang Mường Hoa.'],
@@ -109,9 +111,10 @@ class LocationSeeder extends Seeder
             // Tỉnh Quảng Trị (bao gồm Quảng Bình)
             ['name' => 'Phong Nha - Kẻ Bàng', 'slug' => 'phong-nha-ke-bang', 'parent_slug' => 'quang-tri', 'is_popular' => true, 'description' => 'Vương quốc hang động thế giới với Động Phong Nha, Thiên Đường và Sơn Đoòng.'],
 
-            // Tỉnh Quảng Ngãi (bao gồm Bình Định)
-            ['name' => 'Quy Nhơn - Kỳ Co', 'slug' => 'quy-nhon-ky-co', 'parent_slug' => 'quang-ngai', 'is_popular' => true, 'description' => 'Thiên đường biển Eo Gió - Kỳ Co với làn nước trong xanh.'],
+            // Tỉnh Gia Lai (hợp nhất Bình Định & Gia Lai) & Tỉnh Quảng Ngãi (hợp nhất Kon Tum & Quảng Ngãi)
+            ['name' => 'Quy Nhơn - Kỳ Co', 'slug' => 'quy-nhon-ky-co', 'parent_slug' => 'gia-lai', 'is_popular' => true, 'description' => 'Thiên đường biển Eo Gió - Kỳ Co với làn nước trong xanh.'],
             ['name' => 'Đảo Lý Sơn', 'slug' => 'ly-son', 'parent_slug' => 'quang-ngai', 'is_popular' => true, 'description' => 'Vương quốc tỏi và miệng núi lửa cổ giữa biển Đông.'],
+            ['name' => 'Măng Đen', 'slug' => 'mang-den', 'parent_slug' => 'quang-ngai', 'is_popular' => true, 'description' => 'Thị trấn rừng thông và thác nước được mệnh danh là Đà Lạt thứ hai.'],
 
             // TP Hồ Chí Minh (bao gồm Bà Rịa - Vũng Tàu)
             ['name' => 'Vũng Tàu', 'slug' => 'vung-tau', 'parent_slug' => 'tp-ho-chi-minh', 'is_popular' => true, 'description' => 'Thành phố biển nghỉ dưỡng cuối tuần sôi động gần trung tâm TP.HCM.'],
@@ -122,9 +125,8 @@ class LocationSeeder extends Seeder
             ['name' => 'Tam Đảo', 'slug' => 'tam-dao', 'parent_slug' => 'phu-tho', 'is_popular' => true, 'description' => 'Thị trấn mờ sương mát mẻ quanh năm ngay gần Hà Nội.'],
             ['name' => 'Mai Châu', 'slug' => 'mai-chau', 'parent_slug' => 'phu-tho', 'is_popular' => true, 'description' => 'Thung lũng bình yên với bản Lác, ruộng lúa và nhà sàn dân tộc Thái.'],
 
-            // Tỉnh Gia Lai (bao gồm Kon Tum) & Đắk Lắk (bao gồm Đắk Nông)
-            ['name' => 'Măng Đen', 'slug' => 'mang-den', 'parent_slug' => 'gia-lai', 'is_popular' => true, 'description' => 'Thị trấn rừng thông và thác nước được mệnh danh là Đà Lạt thứ hai.'],
-            ['name' => 'Hồ Tà Đùng', 'slug' => 'ta-dung', 'parent_slug' => 'dak-lak', 'is_popular' => false, 'description' => 'Vịnh Hạ Long của Tây Nguyên với hàng chục hòn đảo lớn nhỏ trên mặt hồ.'],
+            // Tỉnh Lâm Đồng (hợp nhất Đắk Nông, Bình Thuận & Lâm Đồng)
+            ['name' => 'Hồ Tà Đùng', 'slug' => 'ta-dung', 'parent_slug' => 'lam-dong', 'is_popular' => false, 'description' => 'Vịnh Hạ Long của Tây Nguyên với hàng chục hòn đảo lớn nhỏ trên mặt hồ.'],
         ];
 
         foreach ($subLocations as $sub) {

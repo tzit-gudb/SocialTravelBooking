@@ -93,6 +93,112 @@ class AiClientService
     }
 
     /**
+     * Call FastAPI /trip/parse (AI #1 Vietnamese Travel NLU — PhoBERT-v2 12L ONNX QUInt8).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function parseTripPrompt(string $text): ?array
+    {
+        if (! $this->isEnabled() || trim($text) === '') {
+            return null;
+        }
+
+        try {
+            $response = Http::timeout((int) config('ai.timeout', 15))
+                ->acceptJson()
+                ->post($this->baseUrl().'/trip/parse', [
+                    'text' => $text,
+                ]);
+
+            if (! $response->successful()) {
+                Log::warning('AI Service /trip/parse trả về lỗi HTTP '.$response->status(), [
+                    'body' => $response->body(),
+                ]);
+
+                return null;
+            }
+
+            $data = $response->json();
+
+            return is_array($data) ? $data : null;
+        } catch (\Throwable $e) {
+            Log::warning('Không thể kết nối AI Service (/trip/parse): '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
+     * Call FastAPI /trip/generate (AI #1 -> AI #2 v2 -> AI #3 TOPTW-B).
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>|null
+     */
+    public function generateTripItinerary(array $payload): ?array
+    {
+        if (! $this->isEnabled()) {
+            return null;
+        }
+
+        try {
+            $response = Http::timeout(max(20, (int) config('ai.timeout', 15)))
+                ->acceptJson()
+                ->post($this->baseUrl().'/trip/generate', $payload);
+
+            if (! $response->successful()) {
+                Log::warning('AI Service /trip/generate trả về lỗi HTTP '.$response->status(), [
+                    'body' => $response->body(),
+                ]);
+
+                return null;
+            }
+
+            $data = $response->json();
+
+            return is_array($data) ? $data : null;
+        } catch (\Throwable $e) {
+            Log::warning('Không thể kết nối AI Service (/trip/generate): '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
+     * Call FastAPI /trip/suggest-alternatives (Detour-minimizing POI replacement).
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>|null
+     */
+    public function suggestTripAlternatives(array $payload): ?array
+    {
+        if (! $this->isEnabled()) {
+            return null;
+        }
+
+        try {
+            $response = Http::timeout((int) config('ai.timeout', 15))
+                ->acceptJson()
+                ->post($this->baseUrl().'/trip/suggest-alternatives', $payload);
+
+            if (! $response->successful()) {
+                Log::warning('AI Service /trip/suggest-alternatives trả về lỗi HTTP '.$response->status(), [
+                    'body' => $response->body(),
+                ]);
+
+                return null;
+            }
+
+            $data = $response->json();
+
+            return is_array($data) ? $data : null;
+        } catch (\Throwable $e) {
+            Log::warning('Không thể kết nối AI Service (/trip/suggest-alternatives): '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     public function health(): ?array

@@ -32,6 +32,10 @@ Route::prefix('v1')->group(function () {
         ->middleware(['firebase.auth'])
         ->group(base_path('routes/api/v1/social.php'));
 
+    // AI Map Trip Planner routes: /api/v1/trip-planner/...
+    Route::prefix('trip-planner')
+        ->group(base_path('routes/api/v1/trip_planner.php'));
+
     // Provider routes: /api/v1/provider/... (Yêu cầu xác thực + Role Provider hoặc Admin)
     Route::prefix('provider')
         ->middleware(['firebase.auth', 'role:provider,admin'])
