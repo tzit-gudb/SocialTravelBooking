@@ -11,14 +11,16 @@ export default function AiPlannerBanner({ onPressOpenPlanner }) {
         <View style={styles.badgeRow}>
           <View style={styles.aiBadge}>
             <Sparkles size={13} color="#38BDF8" />
-            <AppText style={styles.aiBadgeText}>Trợ lý du lịch AI</AppText>
+            <AppText style={styles.aiBadgeText}>AI Map Trip Planner · Toàn Việt Nam</AppText>
           </View>
         </View>
 
-        <AppText style={styles.headline}>Bạn chưa biết đi đâu? Hãy để chúng tôi giúp bạn</AppText>
+        <AppText style={styles.headline}>
+          Lập lịch trình tương tác ngay trên bản đồ Việt Nam
+        </AppText>
         <AppText style={styles.description}>
-          Nhập điểm đến, ngân sách và số ngày — AI tự động tra cứu dịch vụ thật đang mở bán và gợi ý
-          lịch trình tối ưu kèm dự trù chi phí.
+          Tự tìm hơn 49.000 địa điểm thật, chấm ghim tùy chỉnh hoặc để AI tự huấn luyện dựng sẵn lộ
+          trình tối ưu đường đi, ngân sách và đặt trực tiếp dịch vụ SocialTravelBooking.
         </AppText>
 
         <Pressable
@@ -27,7 +29,7 @@ export default function AiPlannerBanner({ onPressOpenPlanner }) {
           accessibilityRole="button"
         >
           <Sparkles size={17} color="#0B1320" />
-          <AppText style={styles.ctaText}>Tạo lịch trình du lịch bằng AI</AppText>
+          <AppText style={styles.ctaText}>Mở Trip Planner Studio</AppText>
           <ArrowRight size={16} color="#0B1320" />
         </Pressable>
       </View>

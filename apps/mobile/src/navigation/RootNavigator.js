@@ -15,7 +15,7 @@ import SepayPaymentScreen from "../features/booking/screens/SepayPaymentScreen";
 import PaymentSuccessScreen from "../features/booking/screens/PaymentSuccessScreen";
 import ProfileScreen from "../features/tourist/screens/ProfileScreen";
 import SocialAppScreen from "../features/social/screens/SocialAppScreen";
-import AiTripPlannerScreen from "../features/ai/screens/AiTripPlannerScreen";
+import TripPlannerStudioScreen from "../features/trip-planner/screens/TripPlannerStudioScreen";
 import ToursScreen from "../features/tour/screens/ToursScreen";
 import DetailScreen from "../features/tour/screens/DetailScreen";
 
@@ -93,7 +93,7 @@ export default function RootNavigator() {
       />
       <Stack.Screen
         name="AiTripPlanner"
-        component={AiTripPlannerScreen}
+        component={TripPlannerStudioScreen}
         options={{ headerShown: false }}
       />
       <Stack.Screen name="Auth" component={AuthScreen} />
