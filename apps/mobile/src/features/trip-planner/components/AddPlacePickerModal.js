@@ -25,11 +25,12 @@ export default function AddPlacePickerModal({
   provinceName,
   startDate,
   targetDay = 1,
+  initialGroup = "",
   onClose,
   onAddPlace,
   onBookService,
 }) {
-  const [smartGroup, setSmartGroup] = useState("");
+  const [smartGroup, setSmartGroup] = useState(initialGroup || "");
   const [query, setQuery] = useState("");
   const [places, setPlaces] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -39,7 +40,8 @@ export default function AddPlacePickerModal({
   useEffect(() => {
     if (!visible) return;
     setAddedKeys({});
-  }, [visible, targetDay]);
+    setSmartGroup(initialGroup || "");
+  }, [visible, targetDay, initialGroup]);
 
   useEffect(() => {
     if (!visible) return undefined;

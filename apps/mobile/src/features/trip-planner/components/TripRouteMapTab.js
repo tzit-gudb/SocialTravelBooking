@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,7 +10,9 @@ import {
   View,
 } from "react-native";
 import {
+  ChevronDown,
   ChevronUp,
+  Compass,
   List,
   MapPin,
   Navigation,
@@ -26,11 +29,13 @@ import { colors, radius, spacing } from "../../../theme/tokens";
 import {
   CATEGORY_LABELS,
   DEFAULT_MAP_STYLE_URL,
+  FALLBACK_DESTINATIONS,
   formatDurationMinutes,
   formatVnd,
   getDayColor,
   PRICE_SOURCE_LABELS,
   SMART_PLACE_GROUPS,
+  stripVnAccents,
 } from "../models/tripPlannerModel";
 import tripPlannerApi from "../services/tripPlannerApi";
 import TripMapCanvas from "./TripMapCanvas";
@@ -48,13 +53,13 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 
 /**
  * Tab 3: Lộ trình (Bản đồ tương tác toàn màn hình)
- * - Thanh tìm kiếm & bộ lọc danh mục nằm nổi gọn trên bản đồ.
- * - Tự động tải địa điểm theo vùng bản đồ đang xem (`bbox`), chấm trực tiếp lên bản đồ.
- * - Chạm trực tiếp vào địa điểm trên bản đồ -> mở BottomSheet xem chi tiết & thêm ngay vào lịch trình.
- * - Khi tìm kiếm / lọc -> BottomSheet kết quả trồi từ dưới lên, có thanh ngang kéo/chạm để đóng gọn.
+ * - Nút chọn Khu vực/Địa điểm nằm ngay cạnh ô tìm kiếm để khoanh vùng tìm kiếm chính xác (vd: chọn "Huế" -> gõ "khách sạn").
+ * - Khi không khóa khu vực: tự động tải tới 1.200 điểm theo đúng vùng bản đồ đang xem (`bbox`) + WebGL Clustering.
+ * - Chạm trực tiếp vào địa điểm trên bản đồ -> xem chi tiết & thêm ngay vào lịch trình.
  */
 export default function TripRouteMapTab({
   draft,
+  destinations = [],
   styleUrl = DEFAULT_MAP_STYLE_URL,
   selectedDay = 1,
   onSelectDay,
@@ -66,11 +71,17 @@ export default function TripRouteMapTab({
   onMapPickCoord,
 }) {
   const daysCount = Math.max(1, Number(draft.days_count || 1));
-  const [mapDayFilter, setMapDayFilter] = useState(0); // 0 = tất cả các ngày
+  const destList = destinations.length > 0 ? destinations : FALLBACK_DESTINATIONS;
+
+  const [mapDayFilter, setMapDayFilter] = useState(0);
   const [targetAddDay, setTargetAddDay] = useState(selectedDay > 0 ? selectedDay : 1);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [smartGroup, setSmartGroup] = useState("");
+  const [scopedDest, setScopedDest] = useState(null); // null = tự động theo vùng bản đồ đang xem
+  const [destModalOpen, setDestModalOpen] = useState(false);
+  const [destSearch, setDestSearch] = useState("");
+
   const [bbox, setBbox] = useState(null);
   const [explorePois, setExplorePois] = useState([]);
   const [totalInBbox, setTotalInBbox] = useState(0);
@@ -91,6 +102,17 @@ export default function TripRouteMapTab({
       setTargetAddDay(selectedDay);
     }
   }, [selectedDay, daysCount]);
+
+  const filteredDests = useMemo(() => {
+    const q = stripVnAccents(destSearch.trim());
+    if (!q) return destList;
+    return destList.filter((d) => {
+      const hay = [d.name, d.province_name, d.subtitle, d.slug, ...(d.aliases || [])]
+        .map(stripVnAccents)
+        .join(" ");
+      return hay.includes(q);
+    });
+  }, [destList, destSearch]);
 
   const visibleItems = useMemo(() => {
     const all = draft.items || [];
@@ -124,9 +146,9 @@ export default function TripRouteMapTab({
     return arr.length > 0 ? arr[arr.length - 1] : null;
   }, [draft.items, targetAddDay]);
 
-  const fetchViewportPois = useCallback(async (bounds, queryText, groupKey) => {
+  const fetchViewportPois = useCallback(async (bounds, queryText, groupKey, destScope) => {
     const trimmed = queryText.trim();
-    if (!bounds && !trimmed) return;
+    if (!bounds && !trimmed && !destScope) return;
 
     const seq = ++reqSeqRef.current;
     setIsSearching(true);
@@ -136,9 +158,16 @@ export default function TripRouteMapTab({
         q: trimmed || undefined,
         limit: trimmed ? 250 : 1200,
       };
-      if (bounds && !trimmed) {
+
+      if (destScope) {
+        params.province_slug = destScope.province_slug;
+        if (destScope.hub_slug) {
+          params.sub_location_slug = destScope.hub_slug;
+        }
+      } else if (bounds) {
         params.bbox = `${bounds.minLat.toFixed(6)},${bounds.minLng.toFixed(6)},${bounds.maxLat.toFixed(6)},${bounds.maxLng.toFixed(6)}`;
       }
+
       const res = await tripPlannerApi.getMapPins(params);
       if (seq !== reqSeqRef.current) return;
       const rows = Array.isArray(res?.data) ? res.data : [];
@@ -156,16 +185,30 @@ export default function TripRouteMapTab({
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      fetchViewportPois(bbox, searchQuery, smartGroup);
+      fetchViewportPois(bbox, searchQuery, smartGroup, scopedDest);
     }, 280);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [bbox, searchQuery, smartGroup, fetchViewportPois]);
+  }, [bbox, searchQuery, smartGroup, scopedDest, fetchViewportPois]);
 
   const handleBoundsChange = useCallback((nextBounds) => {
     setBbox(nextBounds);
   }, []);
+
+  const handlePickScopedDest = (dest) => {
+    setScopedDest(dest);
+    setDestModalOpen(false);
+    setDestSearch("");
+    if (dest && Number.isFinite(Number(dest.lat)) && Number.isFinite(Number(dest.lng))) {
+      setFocusCoord({
+        lat: Number(dest.lat),
+        lng: Number(dest.lng),
+        zoom: dest.type === "hub" ? 12.8 : 11.8,
+        ts: Date.now(),
+      });
+    }
+  };
 
   const handleSelectExplorePoi = useCallback((poi, shouldFly = false) => {
     setSelectedStopKey(null);
@@ -208,7 +251,7 @@ export default function TripRouteMapTab({
                   : "attraction",
             estimated_cost_vnd: 0,
             price_source: "user_custom",
-            estimated_duration_min: 60,
+            estimated_duration_min: 100,
           });
         }
       } catch {
@@ -222,7 +265,7 @@ export default function TripRouteMapTab({
           poi_category: "attraction",
           estimated_cost_vnd: 0,
           price_source: "user_custom",
-          estimated_duration_min: 60,
+          estimated_duration_min: 100,
         });
       } finally {
         setIsResolvingClick(false);
@@ -255,6 +298,10 @@ export default function TripRouteMapTab({
     return Number.isFinite(d) ? Math.round(d * 10) / 10 : null;
   }, [selectedPoi, lastStopOfTargetDay]);
 
+  const scopedShortLabel = scopedDest
+    ? String(scopedDest.name).replace(/^(Thành phố |Tỉnh )/, "")
+    : "Khu vực";
+
   return (
     <View style={styles.root}>
       {/* Bản đồ toàn màn hình */}
@@ -277,9 +324,24 @@ export default function TripRouteMapTab({
         onBoundsChange={handleBoundsChange}
       />
 
-      {/* Lớp phủ tìm kiếm & bộ lọc nổi phía trên bản đồ */}
+      {/* Lớp phủ: Nút chọn địa điểm + Ô tìm kiếm + Danh sách */}
       <View style={styles.topOverlay} pointerEvents="box-none">
         <View style={styles.searchRow}>
+          {/* Nút chọn khu vực/địa điểm trước khi tìm kiếm */}
+          <Pressable
+            onPress={() => setDestModalOpen(true)}
+            style={[styles.scopeBtn, scopedDest && styles.scopeBtnActive]}
+          >
+            <MapPin size={14} color={scopedDest ? "#FFFFFF" : colors.brandPrimary} />
+            <AppText
+              style={[styles.scopeBtnText, scopedDest && { color: "#FFFFFF" }]}
+              numberOfLines={1}
+            >
+              {scopedShortLabel}
+            </AppText>
+            <ChevronDown size={13} color={scopedDest ? "#FFFFFF" : colors.inkSubtle} />
+          </Pressable>
+
           <View style={styles.searchBox}>
             <Search size={15} color={colors.inkSubtle} />
             <TextInput
@@ -292,13 +354,9 @@ export default function TripRouteMapTab({
                   setResultsSheetOpen(true);
                 }
               }}
-              onFocus={() => {
-                if (searchQuery.trim().length > 0 || explorePois.length > 0) {
-                  setSelectedPoi(null);
-                  setSelectedStopKey(null);
-                }
-              }}
-              placeholder="Tìm địa điểm, quán ăn, khách sạn..."
+              placeholder={
+                scopedDest ? `Tìm tại ${scopedShortLabel}...` : "Tìm quán ăn, khách sạn..."
+              }
               placeholderTextColor={colors.inkSubtle}
               style={styles.searchInput}
             />
@@ -399,14 +457,15 @@ export default function TripRouteMapTab({
             <ChevronUp size={15} color={colors.inkPrimary} />
             <AppText style={styles.expandListText}>
               {isSearching
-                ? "Đang cập nhật địa điểm quanh vùng này..."
-                : `Xem ${totalInBbox.toLocaleString("vi-VN")} địa điểm quanh vùng này`}
+                ? "Đang cập nhật địa điểm..."
+                : scopedDest
+                  ? `Xem ${totalInBbox.toLocaleString("vi-VN")} địa điểm tại ${scopedShortLabel}`
+                  : `Xem ${totalInBbox.toLocaleString("vi-VN")} địa điểm quanh vùng này`}
             </AppText>
           </Pressable>
         </View>
       ) : null}
 
-      {/* Indicator khi đang tra cứu địa điểm vừa chạm trên bản đồ */}
       {isResolvingClick ? (
         <View style={styles.resolvingBadge}>
           <ActivityIndicator size="small" color={colors.brandPrimary} />
@@ -414,7 +473,7 @@ export default function TripRouteMapTab({
         </View>
       ) : null}
 
-      {/* BottomSheet 1: Chi tiết địa điểm khi người dùng bấm trực tiếp trên bản đồ */}
+      {/* BottomSheet 1: Chi tiết địa điểm khi bấm trực tiếp trên bản đồ */}
       {selectedPoi ? (
         <View style={styles.bottomSheet}>
           <Pressable
@@ -485,7 +544,6 @@ export default function TripRouteMapTab({
             ) : null}
           </View>
 
-          {/* Chọn ngày muốn thêm vào */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -524,7 +582,7 @@ export default function TripRouteMapTab({
         </View>
       ) : null}
 
-      {/* BottomSheet 2: Chi tiết điểm đã có trong lịch trình khi chạm vào marker đánh số */}
+      {/* BottomSheet 2: Chi tiết điểm đã có trong lịch trình */}
       {selectedStop ? (
         <View style={styles.bottomSheet}>
           <Pressable
@@ -539,7 +597,7 @@ export default function TripRouteMapTab({
             <View style={{ flex: 1, gap: 2 }}>
               <AppText style={styles.poiCat}>
                 Ngày {selectedStop.day_number} · Điểm #{selectedStop.sort_order} ·{" "}
-                {selectedStop.start_time || "09:00"}
+                {selectedStop.start_time || "08:00"}
               </AppText>
               <AppText style={styles.sheetTitle} numberOfLines={2}>
                 {selectedStop.custom_name}
@@ -600,7 +658,7 @@ export default function TripRouteMapTab({
         </View>
       ) : null}
 
-      {/* BottomSheet 3: Kết quả tìm kiếm / danh sách địa điểm trên vùng bản đồ (có thanh ngang đóng gọn) */}
+      {/* BottomSheet 3: Danh sách địa điểm */}
       {resultsSheetOpen && !selectedPoi && !selectedStop ? (
         <View style={styles.resultsSheet}>
           <Pressable
@@ -612,10 +670,12 @@ export default function TripRouteMapTab({
           </Pressable>
 
           <View style={styles.resultsHeader}>
-            <AppText style={styles.resultsTitle}>
+            <AppText style={styles.resultsTitle} numberOfLines={1}>
               {searchQuery.trim()
-                ? `Kết quả "${searchQuery.trim()}" (${totalInBbox})`
-                : `Địa điểm trong vùng bản đồ (${totalInBbox.toLocaleString("vi-VN")})`}
+                ? `Kết quả "${searchQuery.trim()}"${scopedDest ? ` tại ${scopedShortLabel}` : ""} (${totalInBbox})`
+                : scopedDest
+                  ? `Địa điểm tại ${scopedShortLabel} (${totalInBbox.toLocaleString("vi-VN")})`
+                  : `Địa điểm trong vùng bản đồ (${totalInBbox.toLocaleString("vi-VN")})`}
             </AppText>
             <Pressable onPress={() => setResultsSheetOpen(false)} style={styles.collapseTextBtn}>
               <AppText style={styles.collapseText}>Đóng</AppText>
@@ -634,8 +694,7 @@ export default function TripRouteMapTab({
               </View>
             ) : explorePois.length === 0 ? (
               <AppText style={styles.emptyResults}>
-                Không tìm thấy địa điểm nào trong vùng bản đồ này. Hãy di chuyển bản đồ hoặc đổi từ
-                khóa!
+                Không tìm thấy địa điểm nào khớp bộ lọc. Hãy thử đổi khu vực hoặc từ khóa!
               </AppText>
             ) : (
               explorePois.slice(0, 60).map((poi) => (
@@ -680,6 +739,75 @@ export default function TripRouteMapTab({
           </ScrollView>
         </View>
       ) : null}
+
+      {/* Modal chọn địa điểm/khu vực tìm kiếm trên bản đồ */}
+      <Modal
+        visible={destModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setDestModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <AppText style={styles.modalTitle}>Chọn khu vực tìm kiếm</AppText>
+              <Pressable onPress={() => setDestModalOpen(false)} style={styles.sheetCloseBtn}>
+                <X size={20} color={colors.inkPrimary} />
+              </Pressable>
+            </View>
+
+            <View style={styles.modalSearchWrap}>
+              <Search size={15} color={colors.inkSubtle} />
+              <TextInput
+                value={destSearch}
+                onChangeText={setDestSearch}
+                placeholder="Tìm tỉnh/thành hoặc điểm du lịch (Huế, Đà Lạt, Phú Quốc...)"
+                placeholderTextColor={colors.inkSubtle}
+                style={styles.searchInput}
+              />
+            </View>
+
+            <ScrollView contentContainerStyle={styles.modalList}>
+              <Pressable
+                onPress={() => handlePickScopedDest(null)}
+                style={[styles.destRow, !scopedDest && styles.destRowActive]}
+              >
+                <View style={[styles.destIcon, { backgroundColor: colors.brandLight }]}>
+                  <Compass size={15} color={colors.brandPrimary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <AppText style={styles.destName}>Quanh vùng bản đồ đang xem</AppText>
+                  <AppText style={styles.destSub}>
+                    Tự động cập nhật địa điểm khi bạn kéo hoặc phóng to bản đồ
+                  </AppText>
+                </View>
+              </Pressable>
+
+              {filteredDests.map((d) => {
+                const active = scopedDest && scopedDest.slug === d.slug;
+                return (
+                  <Pressable
+                    key={`${d.type}-${d.slug}`}
+                    onPress={() => handlePickScopedDest(d)}
+                    style={[styles.destRow, active && styles.destRowActive]}
+                  >
+                    <View style={styles.destIcon}>
+                      <MapPin size={14} color={colors.brandPrimary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <AppText style={styles.destName}>{d.name}</AppText>
+                      <AppText style={styles.destSub}>
+                        {d.subtitle ||
+                          (d.type === "hub" ? `Thuộc ${d.province_name}` : "Tỉnh / Thành phố")}
+                      </AppText>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -694,17 +822,32 @@ const styles = StyleSheet.create({
     gap: 8,
     zIndex: 10,
   },
-  searchRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  searchBox: {
-    flex: 1,
+  searchRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  scopeBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 4,
     backgroundColor: "rgba(255,255,255,0.96)",
     borderRadius: radius.full,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
+    minHeight: 42,
+    maxWidth: 118,
+    elevation: 3,
+  },
+  scopeBtnActive: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  scopeBtnText: { fontSize: 12, fontWeight: "700", color: colors.inkPrimary, flexShrink: 1 },
+  searchBox: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(255,255,255,0.96)",
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    paddingHorizontal: 12,
     minHeight: 42,
     shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 2 },
@@ -716,17 +859,17 @@ const styles = StyleSheet.create({
   listToggleBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
+    gap: 4,
     backgroundColor: "rgba(255,255,255,0.96)",
     borderRadius: radius.full,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     minHeight: 42,
     elevation: 3,
   },
   listToggleBtnActive: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
-  listToggleText: { fontSize: 12.5, fontWeight: "700", color: colors.inkPrimary },
+  listToggleText: { fontSize: 12, fontWeight: "700", color: colors.inkPrimary },
   filterStrip: { gap: 6, paddingRight: spacing.base, alignItems: "center" },
   filterPill: {
     backgroundColor: "rgba(255,255,255,0.94)",
@@ -830,17 +973,8 @@ const styles = StyleSheet.create({
     elevation: 10,
     zIndex: 20,
   },
-  handleZone: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 10,
-  },
-  handleBar: {
-    width: 44,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: colors.borderStrong,
-  },
+  handleZone: { alignItems: "center", justifyContent: "center", paddingVertical: 10 },
+  handleBar: { width: 44, height: 5, borderRadius: 3, backgroundColor: colors.borderStrong },
   sheetHeaderRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   tagRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   poiCat: { fontSize: 11.5, fontWeight: "700", color: colors.brandPrimary },
@@ -955,4 +1089,63 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   quickAddText: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "700" },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.52)",
+    justifyContent: "flex-end",
+  },
+  modalSheet: {
+    height: "80%",
+    backgroundColor: colors.surfaceElevated,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: "hidden",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: spacing.base,
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+  },
+  modalTitle: { fontSize: 16, fontWeight: "700", color: colors.inkPrimary },
+  modalSearchWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    margin: spacing.base,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.lg,
+    paddingHorizontal: 12,
+    minHeight: 42,
+    backgroundColor: colors.surfaceBase,
+  },
+  modalList: { paddingHorizontal: spacing.base, paddingBottom: 32 },
+  destRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+  },
+  destRowActive: {
+    backgroundColor: colors.brandSubtle,
+    marginHorizontal: -spacing.base,
+    paddingHorizontal: spacing.base,
+  },
+  destIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceMuted,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  destName: { fontSize: 14, fontWeight: "700", color: colors.inkPrimary },
+  destSub: { fontSize: 12, color: colors.inkSubtle },
 });

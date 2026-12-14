@@ -1,13 +1,16 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import {
   ArrowDown,
   ArrowUp,
   CalendarPlus,
+  Clock,
+  Info,
   Pencil,
   Plus,
   RefreshCw,
   Trash2,
+  Utensils,
 } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import { colors, radius, spacing } from "../../../theme/tokens";
@@ -19,30 +22,42 @@ import {
   PRICE_SOURCE_LABELS,
 } from "../models/tripPlannerModel";
 
+const QUICK_START_TIMES = ["06:00", "07:00", "07:30", "08:00", "08:30", "09:00", "10:00"];
+
 /**
  * Tab 1: Lịch trình (Full chiều cao màn hình)
- * - Dải ngày cụ thể (Ngày 1 · 20/12) + nút "+ Thêm ngày" mở lịch Ngày đi - Ngày về.
- * - Bố cục 2 cột rõ ràng: Cột trái (Giờ & khoảng cách di chuyển), Cột phải (Chi tiết địa điểm & giá).
- * - Floating button "+ Thêm địa điểm" mở kho địa điểm đã phân loại thông minh.
+ * - Dải ngày cụ thể + nút "Thêm ngày" mở lịch trực quan.
+ * - Ô chọn Giờ xuất phát riêng cho từng ngày (mặc định 08:00) tự động trượt giờ toàn bộ điểm trong ngày.
+ * - Thông báo giả định thời gian + cảnh báo nhẹ nếu toàn bộ lịch trình chưa có địa điểm ăn uống.
  */
 export default function TripItineraryTab({
   draft,
   selectedDay,
   onSelectDay,
+  onChangeDayStartTime,
   onOpenDateRange,
   onOpenAddPlace,
+  onOpenAddFood,
   onMoveStop,
   onEditStop,
   onSuggestAlternatives,
   onRemoveStop,
   onBookService,
 }) {
+  const [showStartPicker, setShowStartPicker] = useState(false);
+
   const daysCount = Math.max(1, Number(draft.days_count || 1));
   const activeDay = selectedDay > 0 ? selectedDay : 1;
-  const dayStops = (draft.items || [])
+  const allItems = draft.items || [];
+  const dayStops = allItems
     .filter((x) => Number(x.day_number) === activeDay)
     .sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
   const dayColor = getDayColor(activeDay);
+
+  const dayStartTimes = draft?.preferences?.day_start_times || {};
+  const currentStartTime = dayStartTimes[String(activeDay)] || "08:00";
+
+  const hasAnyFood = useMemo(() => allItems.some((it) => it.poi_category === "food"), [allItems]);
 
   return (
     <View style={styles.root}>
@@ -73,9 +88,74 @@ export default function TripItineraryTab({
             <AppText style={styles.addDayText}>Thêm ngày</AppText>
           </Pressable>
         </ScrollView>
+
+        {/* Thanh chọn giờ xuất phát của ngày đang chọn */}
+        <View style={styles.startTimeBar}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Clock size={14} color={colors.brandPrimary} />
+            <AppText style={styles.startTimeLabel}>Giờ xuất phát Ngày {activeDay}:</AppText>
+          </View>
+          <Pressable onPress={() => setShowStartPicker((v) => !v)} style={styles.startTimeBtn}>
+            <AppText style={styles.startTimeVal}>{currentStartTime}</AppText>
+            <AppText style={styles.startTimeChange}>Đổi giờ</AppText>
+          </Pressable>
+        </View>
+
+        {showStartPicker ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.startPickerRow}
+          >
+            {QUICK_START_TIMES.map((t) => {
+              const active = currentStartTime === t;
+              return (
+                <Pressable
+                  key={t}
+                  onPress={() => {
+                    onChangeDayStartTime?.(activeDay, t);
+                    setShowStartPicker(false);
+                  }}
+                  style={[styles.timeChip, active && styles.timeChipActive]}
+                >
+                  <AppText style={[styles.timeChipText, active && { color: "#FFFFFF" }]}>
+                    {t}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
       </View>
 
       <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+        {/* Cảnh báo nhẹ khi toàn bộ chuyến đi chưa có địa điểm ăn uống */}
+        {allItems.length > 0 && !hasAnyFood ? (
+          <View style={styles.foodWarnBanner}>
+            <Utensils size={15} color="#B45309" />
+            <AppText style={styles.foodWarnText}>
+              Chuyến đi chưa có địa điểm ăn uống nào. Đừng quên bổ sung quán ngon địa phương nhé!
+            </AppText>
+            <Pressable
+              onPress={() => (onOpenAddFood ? onOpenAddFood() : onOpenAddPlace?.())}
+              style={styles.foodWarnBtn}
+            >
+              <AppText style={styles.foodWarnBtnText}>Thêm</AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* Thông báo giả định thời gian */}
+        {dayStops.length > 0 ? (
+          <View style={styles.assumptionBanner}>
+            <Info size={13} color={colors.brandDark} />
+            <AppText style={styles.assumptionText}>
+              Thời gian giữa các địa điểm chỉ là giả định. Bạn có thể điều chỉnh cho phù hợp với nhu
+              cầu của chuyến đi.
+            </AppText>
+          </View>
+        ) : null}
+
         {dayStops.length === 0 ? (
           <View style={styles.emptyBox}>
             <AppText style={styles.emptyTitle}>
@@ -83,7 +163,7 @@ export default function TripItineraryTab({
             </AppText>
             <AppText style={styles.emptyDesc}>
               Bấm nút "+ Thêm địa điểm" bên dưới để chọn các điểm tham quan, ăn uống, cà phê hoặc
-              lưu trú được lọc sẵn tại {draft.province_name}.
+              lưu trú tại {draft.province_name}. Điểm đầu tiên sẽ tự bắt đầu từ {currentStartTime}.
             </AppText>
           </View>
         ) : (
@@ -96,7 +176,7 @@ export default function TripItineraryTab({
 
             return (
               <View key={stop._localKey || `${activeDay}-${idx}`} style={styles.row}>
-                {/* Cột trái: Thời gian & khoảng cách di chuyển từ điểm liền trước */}
+                {/* Cột trái: Thời gian tự trượt & khoảng cách di chuyển từ điểm liền trước */}
                 <View style={styles.leftRail}>
                   {idx > 0 ? (
                     <View style={styles.travelBadge}>
@@ -109,7 +189,7 @@ export default function TripItineraryTab({
                     </View>
                   ) : (
                     <View style={styles.startDotWrap}>
-                      <AppText style={styles.startLabel}>Bắt đầu</AppText>
+                      <AppText style={styles.startLabel}>Xuất phát</AppText>
                     </View>
                   )}
 
@@ -122,13 +202,13 @@ export default function TripItineraryTab({
                     <AppText style={styles.seqNum}>{idx + 1}</AppText>
                   </View>
 
-                  <AppText style={styles.timeText}>{stop.start_time || "09:00"}</AppText>
-                  <AppText style={styles.durText}>{stop.duration_min || 60}p</AppText>
+                  <AppText style={styles.timeText}>{stop.start_time || currentStartTime}</AppText>
+                  <AppText style={styles.durText}>{stop.duration_min || 100}p</AppText>
 
                   {idx < dayStops.length - 1 ? <View style={styles.railLine} /> : null}
                 </View>
 
-                {/* Cột phải: Chi tiết địa điểm (Tên, địa chỉ, mức giá dự tính, thao tác) */}
+                {/* Cột phải: Chi tiết địa điểm */}
                 <View style={styles.rightCard}>
                   <View style={styles.cardTop}>
                     <View style={{ flex: 1, gap: 3 }}>
@@ -242,7 +322,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceElevated,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
-    paddingVertical: spacing.sm,
+    paddingTop: spacing.sm,
+    paddingBottom: 6,
+    gap: 8,
   },
   dayStrip: { paddingHorizontal: spacing.base, gap: 8, alignItems: "center" },
   dayPill: {
@@ -267,7 +349,66 @@ const styles = StyleSheet.create({
     borderColor: colors.brandPrimary,
   },
   addDayText: { fontSize: 12.5, fontWeight: "700", color: colors.brandPrimary },
-  listContent: { padding: spacing.base, paddingBottom: 96, gap: 6 },
+  startTimeBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: spacing.base,
+  },
+  startTimeLabel: { fontSize: 12.5, fontWeight: "600", color: colors.inkSubtle },
+  startTimeBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: colors.brandSubtle,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+  },
+  startTimeVal: { fontSize: 12.5, fontWeight: "800", color: colors.brandDark },
+  startTimeChange: { fontSize: 11.5, fontWeight: "600", color: colors.brandPrimary },
+  startPickerRow: { paddingHorizontal: spacing.base, gap: 6, paddingBottom: 4 },
+  timeChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: radius.full,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  timeChipActive: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  timeChipText: { fontSize: 12, fontWeight: "700", color: colors.inkBody },
+  listContent: { padding: spacing.base, paddingBottom: 96, gap: 8 },
+  foodWarnBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1,
+    borderColor: "#FCD34D",
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+  },
+  foodWarnText: { flex: 1, fontSize: 12, lineHeight: 17, color: "#92400E", fontWeight: "600" },
+  foodWarnBtn: {
+    backgroundColor: "#D97706",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.md,
+  },
+  foodWarnBtnText: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "700" },
+  assumptionBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: colors.brandSubtle,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 4,
+  },
+  assumptionText: { flex: 1, fontSize: 11.5, lineHeight: 16, color: colors.brandDark },
   emptyBox: {
     backgroundColor: colors.surfaceElevated,
     borderRadius: radius.xl,
@@ -293,7 +434,7 @@ const styles = StyleSheet.create({
   travelText: { fontSize: 10.5, fontWeight: "700", color: colors.brandDark },
   travelSub: { fontSize: 10, color: colors.inkSubtle },
   startDotWrap: { marginBottom: 6 },
-  startLabel: { fontSize: 10.5, fontWeight: "600", color: colors.inkSubtle },
+  startLabel: { fontSize: 10, fontWeight: "700", color: colors.brandPrimary },
   seqCircle: {
     width: 28,
     height: 28,

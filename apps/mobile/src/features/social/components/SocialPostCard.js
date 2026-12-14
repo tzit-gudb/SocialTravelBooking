@@ -1,10 +1,15 @@
-import React, { memo } from "react";
+import React, { memo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, View } from "react-native";
 import {
   AlertCircle,
   BadgeCheck,
   Bookmark,
+  Calendar,
+  ChevronDown,
+  ChevronUp,
   Compass,
+  Copy,
+  Flame,
   Heart,
   Lock,
   MapPin,
@@ -35,12 +40,26 @@ function SocialPostCard({
   onDeletePost,
   onPressTag,
   onPressService,
+  onCloneItinerary,
   onDismissOptimistic,
 }) {
+  const [expandItinerary, setExpandItinerary] = useState(false);
+  const [isCloningItin, setIsCloningItin] = useState(false);
   const authorName = post?.author?.display_name || "Du khách";
   const authorHandle = post?.author?.username || "traveler";
   const mediaList = Array.isArray(post?.media) ? post.media : [];
   const tagsList = Array.isArray(post?.tags) ? post.tags : [];
+  const sharedItinerary = post?.shared_itinerary || null;
+
+  const handleClonePress = async () => {
+    if (!sharedItinerary || !onCloneItinerary || isCloningItin) return;
+    setIsCloningItin(true);
+    try {
+      await onCloneItinerary(sharedItinerary);
+    } finally {
+      setIsCloningItin(false);
+    }
+  };
 
   const isPosting = post?._optimisticStatus === "posting";
   const isFailed = post?._optimisticStatus === "failed";
@@ -182,6 +201,100 @@ function SocialPostCard({
 
           {/* Thư viện ảnh thích ứng đa tỷ lệ + Lightbox toàn màn hình */}
           {mediaList.length > 0 ? <SocialMediaGallery media={mediaList} /> : null}
+
+          {/* Thẻ Lịch Trình Du Lịch tương tác đính kèm bài đăng MXH */}
+          {sharedItinerary ? (
+            <View style={styles.itinCard}>
+              <View style={styles.itinHeader}>
+                <View style={styles.itinBadge}>
+                  <Calendar size={12} color="#0369A1" />
+                  <AppText style={styles.itinBadgeText}>
+                    Lịch trình {sharedItinerary.days_count} ngày
+                  </AppText>
+                </View>
+                <View style={styles.itinUsePill}>
+                  <Flame size={11} color="#EA580C" />
+                  <AppText style={styles.itinUseText}>
+                    {sharedItinerary.clones_count || 0} lượt dùng
+                  </AppText>
+                </View>
+              </View>
+
+              <AppText style={styles.itinTitle} numberOfLines={2}>
+                {sharedItinerary.title}
+              </AppText>
+
+              <AppText style={styles.itinMeta}>
+                {sharedItinerary.province_name} · {sharedItinerary.travelers_count} người ·{" "}
+                {Number(sharedItinerary.total_distance_km || 0).toFixed(1)} km · Dự trù ~
+                {Number(sharedItinerary.total_estimated_cost_vnd || 0).toLocaleString("vi-VN")} ₫
+              </AppText>
+
+              {(sharedItinerary.days || [])
+                .slice(0, expandItinerary ? sharedItinerary.days.length : 1)
+                .map((d) => (
+                  <View key={d.day_number} style={styles.itinDayBlock}>
+                    <AppText style={styles.itinDayTitle}>
+                      Ngày {d.day_number} ({(d.items || []).length} điểm)
+                    </AppText>
+                    {(d.items || []).map((st, idx) => (
+                      <View key={st.id || idx} style={styles.itinStopRow}>
+                        <AppText style={styles.itinStopTime}>{st.start_time || "08:00"}</AppText>
+                        <AppText style={styles.itinStopName} numberOfLines={1}>
+                          {st.custom_name}
+                        </AppText>
+                        {st.is_bookable_stb ? (
+                          <View style={styles.itinStbChip}>
+                            <AppText style={styles.itinStbChipText}>STB</AppText>
+                          </View>
+                        ) : null}
+                      </View>
+                    ))}
+                  </View>
+                ))}
+
+              {(sharedItinerary.days || []).length > 1 ? (
+                <Pressable
+                  onPress={() => setExpandItinerary((v) => !v)}
+                  style={styles.itinExpandBtn}
+                >
+                  {expandItinerary ? (
+                    <ChevronUp size={14} color={colors.brandPrimary} />
+                  ) : (
+                    <ChevronDown size={14} color={colors.brandPrimary} />
+                  )}
+                  <AppText style={styles.itinExpandText}>
+                    {expandItinerary
+                      ? "Thu gọn lịch trình"
+                      : `Xem đầy đủ ${sharedItinerary.days.length} ngày`}
+                  </AppText>
+                </Pressable>
+              ) : null}
+
+              {onCloneItinerary && !isOptimistic ? (
+                <Pressable
+                  onPress={handleClonePress}
+                  disabled={isCloningItin}
+                  style={({ pressed }) => [
+                    styles.itinCloneBtn,
+                    isCloningItin && { opacity: 0.7 },
+                    pressed && { opacity: 0.9 },
+                  ]}
+                >
+                  {isCloningItin ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <Copy size={14} color="#FFFFFF" />
+                      <AppText style={styles.itinCloneText}>
+                        Sao chép vào lịch trình của tôi
+                      </AppText>
+                    </>
+                  )}
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
           {/* Địa điểm check-in & Dịch vụ Booking liên kết */}
           {post?.location_name || post?.service ? (
@@ -496,6 +609,81 @@ const styles = StyleSheet.create({
   btnPressed: {
     opacity: 0.8,
   },
+  itinCard: {
+    marginTop: 6,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 16,
+    padding: 12,
+    gap: 8,
+  },
+  itinHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  itinBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "#E0F2FE",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+  },
+  itinBadgeText: { fontSize: 11, fontWeight: "700", color: "#0369A1" },
+  itinUsePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#FFEDD5",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+  },
+  itinUseText: { fontSize: 11, fontWeight: "700", color: "#C2410C" },
+  itinTitle: { fontSize: 15, fontWeight: "700", color: "#0F172A", lineHeight: 20 },
+  itinMeta: { fontSize: 12, color: "#475569", lineHeight: 17 },
+  itinDayBlock: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    padding: 9,
+    gap: 5,
+  },
+  itinDayTitle: { fontSize: 12.5, fontWeight: "700", color: "#0284C7" },
+  itinStopRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  itinStopTime: { fontSize: 11.5, fontWeight: "700", color: "#64748B", width: 42 },
+  itinStopName: { flex: 1, fontSize: 12.5, color: "#1E293B", fontWeight: "500" },
+  itinStbChip: {
+    backgroundColor: "#FFEDD5",
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  itinStbChipText: { fontSize: 10, fontWeight: "700", color: "#EA580C" },
+  itinExpandBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingVertical: 4,
+  },
+  itinExpandText: { fontSize: 12.5, fontWeight: "700", color: colors.brandPrimary },
+  itinCloneBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: colors.brandPrimary,
+    minHeight: 40,
+    borderRadius: 12,
+    marginTop: 2,
+  },
+  itinCloneText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
 });
 
 export default memo(SocialPostCard);

@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ArrowLeft, Calendar, Minus, Plus, Search } from "lucide-react-native";
+import { ArrowLeft, Calendar, ChevronRight, Minus, Plus } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import FloatingToast from "../../../components/common/FloatingToast";
 import { useAuth } from "../../../hooks/useAuth";
@@ -16,17 +16,25 @@ import { colors, radius, spacing } from "../../../theme/tokens";
 import {
   addDaysIso,
   diffDaysInclusive,
+  FALLBACK_DESTINATIONS,
+  formatBudgetInput,
+  formatDateShortVi,
   formatVndShort,
-  POPULAR_PROVINCE_CENTERS,
+  formatVndWords,
+  parseVndDigits,
   toIsoDate,
 } from "../models/tripPlannerModel";
 import tripPlannerApi from "../services/tripPlannerApi";
+import DestinationAutocompleteInput from "../components/DestinationAutocompleteInput";
+import TripCalendarPickerModal from "../components/TripCalendarPickerModal";
 
 const BUDGET_PRESETS = [2000000, 5000000, 10000000, 15000000, 25000000];
 
 /**
  * Màn hình 2A: Tạo lịch trình mới (Tùy chỉnh)
- * Nhập: Tiêu đề, Địa điểm du lịch (34 tỉnh/thành), Ngày đi - Ngày về, Số người, Tổng chi phí dự tính.
+ * - Autocomplete toàn bộ 63 địa điểm du lịch & tỉnh thành (kèm ghi chú thuộc tỉnh nào).
+ * - Lịch chọn Ngày đi – Ngày về trực quan giống Trang chủ.
+ * - Nhập ngân sách định dạng VND tự động có dấu chấm ngăn cách & dòng quy đổi rõ ràng.
  */
 export default function CreateTripFormScreen({ navigation }) {
   const insets = useSafeAreaInsets();
@@ -38,14 +46,14 @@ export default function CreateTripFormScreen({ navigation }) {
     return toIsoDate(d);
   }, []);
 
-  const [provinces, setProvinces] = useState([]);
-  const [provSearch, setProvSearch] = useState("");
-  const [selectedProv, setSelectedProv] = useState({ slug: "lam-dong", name: "Tỉnh Lâm Đồng" });
+  const [destinations, setDestinations] = useState(FALLBACK_DESTINATIONS);
+  const [selectedDest, setSelectedDest] = useState(FALLBACK_DESTINATIONS[0]);
   const [title, setTitle] = useState("");
   const [startDate, setStartDate] = useState(defaultStart);
   const [endDate, setEndDate] = useState(() => addDaysIso(defaultStart, 2));
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [travelers, setTravelers] = useState(2);
-  const [budgetStr, setBudgetStr] = useState("5000000");
+  const [budgetDigits, setBudgetDigits] = useState("5000000");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -53,37 +61,15 @@ export default function CreateTripFormScreen({ navigation }) {
     tripPlannerApi
       .getMeta()
       .then((res) => {
-        if (Array.isArray(res?.data?.provinces)) setProvinces(res.data.provinces);
+        if (Array.isArray(res?.data?.destinations) && res.data.destinations.length > 0) {
+          setDestinations(res.data.destinations);
+        }
       })
       .catch(() => {});
   }, []);
 
   const daysCount = useMemo(() => diffDaysInclusive(startDate, endDate), [startDate, endDate]);
-
-  const filteredProvinces = useMemo(() => {
-    const q = provSearch.trim().toLowerCase();
-    const list =
-      provinces.length > 0
-        ? provinces
-        : Object.entries(POPULAR_PROVINCE_CENTERS).map(([slug, info]) => ({
-            slug,
-            name: info.name,
-          }));
-    if (!q) return list.slice(0, 12);
-    return list.filter(
-      (p) =>
-        String(p.name || "")
-          .toLowerCase()
-          .includes(q) ||
-        String(p.slug || "").includes(q) ||
-        (Array.isArray(p.aliases) && p.aliases.some((a) => String(a).toLowerCase().includes(q))),
-    );
-  }, [provinces, provSearch]);
-
-  const handleAdjustDuration = (delta) => {
-    const nextDays = Math.max(1, Math.min(14, daysCount + delta));
-    setEndDate(addDaysIso(startDate, nextDays - 1));
-  };
+  const budgetAmount = useMemo(() => parseVndDigits(budgetDigits), [budgetDigits]);
 
   const handleSubmit = async () => {
     if (!isAuthenticated) {
@@ -92,23 +78,22 @@ export default function CreateTripFormScreen({ navigation }) {
       return;
     }
 
+    const cleanPlace = (selectedDest?.name || "Việt Nam").replace(/^(Thành phố |Tỉnh )/, "");
     const cleanTitle =
-      title.trim() ||
-      `Chuyến đi ${selectedProv.name.replace(/^(Thành phố |Tỉnh )/, "")} ${daysCount}N${Math.max(0, daysCount - 1)}Đ`;
-    const budgetNum = Math.max(0, Number(String(budgetStr).replace(/[^\d]/g, "")) || 0);
+      title.trim() || `Chuyến đi ${cleanPlace} ${daysCount}N${Math.max(0, daysCount - 1)}Đ`;
 
     setIsSubmitting(true);
     try {
       const res = await tripPlannerApi.createItinerary({
         title: cleanTitle,
-        province_slug: selectedProv.slug,
-        province_name: selectedProv.name,
-        hub_slug: POPULAR_PROVINCE_CENTERS[selectedProv.slug]?.hub || null,
+        province_slug: selectedDest?.province_slug || "lam-dong",
+        province_name: selectedDest?.province_name || "Tỉnh Lâm Đồng",
+        hub_slug: selectedDest?.hub_slug || null,
         start_date: startDate,
         end_date: endDate,
         days_count: daysCount,
         travelers_count: travelers,
-        budget_vnd: budgetNum || null,
+        budget_vnd: budgetAmount || null,
         origin_mode: "manual",
         items: [],
       });
@@ -133,7 +118,11 @@ export default function CreateTripFormScreen({ navigation }) {
         <View style={{ width: 42 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.field}>
           <AppText style={styles.label}>Tiêu đề lịch trình</AppText>
           <TextInput
@@ -145,80 +134,34 @@ export default function CreateTripFormScreen({ navigation }) {
           />
         </View>
 
-        <View style={styles.field}>
-          <AppText style={styles.label}>Địa điểm du lịch (34 Tỉnh / Thành phố)</AppText>
-          <View style={styles.searchBox}>
-            <Search size={16} color={colors.inkSubtle} />
-            <TextInput
-              value={provSearch}
-              onChangeText={setProvSearch}
-              placeholder="Tìm tỉnh/thành phố (Đà Lạt, Phú Quốc, Huế, Sa Pa...)"
-              placeholderTextColor={colors.inkSubtle}
-              style={styles.searchInput}
-            />
-          </View>
-          <View style={styles.chipWrap}>
-            {filteredProvinces.map((p) => {
-              const active = selectedProv.slug === p.slug;
-              return (
-                <Pressable
-                  key={p.slug}
-                  onPress={() => setSelectedProv({ slug: p.slug, name: p.name })}
-                  style={[styles.chip, active && styles.chipActive]}
-                >
-                  <AppText style={[styles.chipText, active && styles.chipTextActive]}>
-                    {p.name.replace(/^(Thành phố |Tỉnh )/, "")}
-                  </AppText>
-                </Pressable>
-              );
-            })}
-          </View>
+        <View style={[styles.field, { zIndex: 30 }]}>
+          <AppText style={styles.label}>Địa điểm du lịch</AppText>
+          <DestinationAutocompleteInput
+            destinations={destinations}
+            value={selectedDest}
+            onSelect={(item) => setSelectedDest(item)}
+          />
         </View>
 
         <View style={styles.field}>
-          <AppText style={styles.label}>Ngày đi – Ngày về ({daysCount} ngày)</AppText>
-          <View style={styles.row2}>
-            <View style={{ flex: 1, gap: 4 }}>
-              <AppText style={styles.subLabel}>Ngày đi (YYYY-MM-DD)</AppText>
-              <View style={styles.dateWrap}>
-                <Calendar size={15} color={colors.brandPrimary} />
-                <TextInput
-                  value={startDate}
-                  onChangeText={(val) => {
-                    setStartDate(val);
-                    if (/^\d{4}-\d{2}-\d{2}$/.test(val) && val > endDate) {
-                      setEndDate(addDaysIso(val, 1));
-                    }
-                  }}
-                  placeholder="2026-12-20"
-                  style={styles.dateInput}
-                />
-              </View>
+          <AppText style={styles.label}>Ngày đi – Ngày về</AppText>
+          <Pressable
+            onPress={() => setCalendarOpen(true)}
+            style={({ pressed }) => [styles.calendarTrigger, pressed && { opacity: 0.85 }]}
+          >
+            <View style={styles.calIconWrap}>
+              <Calendar size={18} color={colors.brandPrimary} />
             </View>
-            <View style={{ flex: 1, gap: 4 }}>
-              <AppText style={styles.subLabel}>Ngày về (YYYY-MM-DD)</AppText>
-              <View style={styles.dateWrap}>
-                <Calendar size={15} color={colors.brandPrimary} />
-                <TextInput
-                  value={endDate}
-                  onChangeText={setEndDate}
-                  placeholder="2026-12-22"
-                  style={styles.dateInput}
-                />
-              </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <AppText style={styles.calMainText}>
+                {formatDateShortVi(startDate)} → {formatDateShortVi(endDate)}
+              </AppText>
+              <AppText style={styles.calSubText}>
+                {daysCount} ngày {Math.max(0, daysCount - 1)} đêm · Chạm để mở lịch chọn ngày
+              </AppText>
             </View>
-          </View>
-
-          <View style={styles.quickDaysRow}>
-            <AppText style={styles.subLabel}>Chỉnh nhanh số ngày:</AppText>
-            <Pressable onPress={() => handleAdjustDuration(-1)} style={styles.stepCircle}>
-              <Minus size={15} color={colors.inkPrimary} />
-            </Pressable>
-            <AppText style={styles.daysBadge}>{daysCount} ngày</AppText>
-            <Pressable onPress={() => handleAdjustDuration(1)} style={styles.stepCircle}>
-              <Plus size={15} color={colors.inkPrimary} />
-            </Pressable>
-          </View>
+            <ChevronRight size={18} color={colors.inkSubtle} />
+          </Pressable>
         </View>
 
         <View style={styles.field}>
@@ -243,19 +186,24 @@ export default function CreateTripFormScreen({ navigation }) {
         <View style={styles.field}>
           <AppText style={styles.label}>Tổng chi phí dự tính (VND)</AppText>
           <TextInput
-            value={budgetStr}
-            onChangeText={setBudgetStr}
+            value={formatBudgetInput(budgetDigits)}
+            onChangeText={(txt) => setBudgetDigits(txt.replace(/[^\d]/g, ""))}
             keyboardType="numeric"
-            placeholder="5000000"
+            placeholder="5.000.000"
             style={styles.input}
           />
+          {budgetAmount > 0 ? (
+            <AppText style={styles.vndHelper}>
+              = {budgetAmount.toLocaleString("vi-VN")} ₫ ({formatVndWords(budgetAmount)})
+            </AppText>
+          ) : null}
           <View style={styles.chipWrap}>
             {BUDGET_PRESETS.map((amt) => {
-              const active = Number(budgetStr) === amt;
+              const active = budgetAmount === amt;
               return (
                 <Pressable
                   key={amt}
-                  onPress={() => setBudgetStr(String(amt))}
+                  onPress={() => setBudgetDigits(String(amt))}
                   style={[styles.chip, active && styles.chipActive]}
                 >
                   <AppText style={[styles.chipText, active && styles.chipTextActive]}>
@@ -286,6 +234,19 @@ export default function CreateTripFormScreen({ navigation }) {
         </Pressable>
       </View>
 
+      <TripCalendarPickerModal
+        visible={calendarOpen}
+        startDateIso={startDate}
+        endDateIso={endDate}
+        daysCount={daysCount}
+        onClose={() => setCalendarOpen(false)}
+        onApply={({ start_date, end_date }) => {
+          setStartDate(start_date);
+          setEndDate(end_date);
+          setCalendarOpen(false);
+        }}
+      />
+
       <FloatingToast
         visible={Boolean(toast)}
         tone={toast?.type || "info"}
@@ -313,7 +274,6 @@ const styles = StyleSheet.create({
   body: { padding: spacing.base, gap: spacing.lg, paddingBottom: 32 },
   field: { gap: 8 },
   label: { fontSize: 14, fontWeight: "700", color: colors.inkPrimary },
-  subLabel: { fontSize: 12, fontWeight: "500", color: colors.inkSubtle },
   input: {
     backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
@@ -324,18 +284,27 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     color: colors.inkPrimary,
   },
-  searchBox: {
+  vndHelper: { fontSize: 12.5, fontWeight: "600", color: colors.brandDark },
+  calendarTrigger: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 12,
     backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
     borderColor: colors.borderStrong,
     borderRadius: radius.lg,
-    paddingHorizontal: spacing.md,
-    minHeight: 44,
+    padding: spacing.md,
   },
-  searchInput: { flex: 1, fontSize: 14, color: colors.inkPrimary },
+  calIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.brandLight,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calMainText: { fontSize: 14.5, fontWeight: "700", color: colors.inkPrimary },
+  calSubText: { fontSize: 12, color: colors.inkSubtle },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: {
     paddingHorizontal: 12,
@@ -348,27 +317,6 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   chipText: { fontSize: 12.5, fontWeight: "600", color: colors.inkBody },
   chipTextActive: { color: "#FFFFFF" },
-  row2: { flexDirection: "row", gap: 10 },
-  dateWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.lg,
-    paddingHorizontal: 10,
-    minHeight: 44,
-  },
-  dateInput: { flex: 1, fontSize: 13.5, color: colors.inkPrimary },
-  quickDaysRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4 },
-  daysBadge: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.brandPrimary,
-    minWidth: 64,
-    textAlign: "center",
-  },
   stepperCard: {
     flexDirection: "row",
     alignItems: "center",

@@ -12,11 +12,19 @@ import { ArrowRight, Plus, Trash2, UserPlus, X } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import Skeleton from "../../../components/common/Skeleton";
 import { colors, radius, spacing } from "../../../theme/tokens";
-import { EXPENSE_CATEGORIES, formatVndAlways } from "../models/tripPlannerModel";
+import {
+  EXPENSE_CATEGORIES,
+  formatBudgetInput,
+  formatVndAlways,
+  formatVndWords,
+  parseVndDigits,
+} from "../models/tripPlannerModel";
+import ExpenseDonutChart from "./ExpenseDonutChart";
 
 /**
  * Tab 2: Chi tiêu (Ứng dụng quản lý & chia tiền nhóm thu nhỏ)
- * Hoàn toàn do người dùng tự quản lý, tự động tính bảng quyết toán "Ai cần chuyển cho ai".
+ * - Không tự tạo thành viên mặc định: người dùng tự thêm thành viên thật của nhóm.
+ * - Có Biểu đồ tròn Donut trực quan hóa chênh lệch theo Danh mục & theo Thành viên.
  */
 export default function TripExpenseTab({
   summary,
@@ -29,9 +37,10 @@ export default function TripExpenseTab({
   const [addModalVisible, setAddModalVisible] = useState(false);
 
   const [title, setTitle] = useState("");
-  const [amountStr, setAmountStr] = useState("");
+  const [amountDigits, setAmountDigits] = useState("");
   const [category, setCategory] = useState("food");
   const [paidBy, setPaidBy] = useState("");
+  const [customPayer, setCustomPayer] = useState("");
   const [splitMembers, setSplitMembers] = useState([]);
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -40,14 +49,16 @@ export default function TripExpenseTab({
   const expenses = summary?.expenses || [];
   const settlements = summary?.settlements || [];
   const balances = summary?.balances || [];
+  const amountNum = parseVndDigits(amountDigits);
 
   const openAddModal = () => {
     const names = members.map((m) => m.name);
     setTitle("");
-    setAmountStr("");
+    setAmountDigits("");
     setCategory("food");
-    setPaidBy(names[0] || "Tôi");
-    setSplitMembers(names.length > 0 ? names : ["Tôi"]);
+    setPaidBy(names[0] || "");
+    setCustomPayer("");
+    setSplitMembers(names);
     setNotes("");
     setAddModalVisible(true);
   };
@@ -61,7 +72,6 @@ export default function TripExpenseTab({
   };
 
   const handleRemoveMember = (nameToRemove) => {
-    if (members.length <= 1) return;
     onUpdateMembers?.(members.map((m) => m.name).filter((n) => n !== nameToRemove));
   };
 
@@ -75,18 +85,26 @@ export default function TripExpenseTab({
     );
   };
 
+  const effectivePayer = paidBy || customPayer.trim();
+
   const handleSubmitExpense = async () => {
-    const amt = Math.max(0, Number(String(amountStr).replace(/[^\d]/g, "")) || 0);
-    if (!title.trim() || amt < 1000) return;
+    if (!title.trim() || amountNum < 1000 || !effectivePayer) return;
     setIsSubmitting(true);
     try {
+      const targets =
+        splitMembers.length > 0
+          ? splitMembers
+          : members.length > 0
+            ? members.map((m) => m.name)
+            : [effectivePayer];
+
       await onAddExpense?.({
         title: title.trim(),
         category,
-        amount_vnd: amt,
-        paid_by: paidBy || members[0]?.name || "Tôi",
+        amount_vnd: amountNum,
+        paid_by: effectivePayer,
         split_type: "equal",
-        split_between: splitMembers.length > 0 ? splitMembers : members.map((m) => m.name),
+        split_between: targets,
         notes: notes.trim() || null,
       });
       setAddModalVisible(false);
@@ -99,7 +117,7 @@ export default function TripExpenseTab({
     return (
       <View style={{ padding: spacing.base, gap: 12 }}>
         <Skeleton width="100%" height={86} borderRadius={16} />
-        <Skeleton width="100%" height={120} borderRadius={16} />
+        <Skeleton width="100%" height={160} borderRadius={16} />
         <Skeleton width="100%" height={80} borderRadius={16} />
       </View>
     );
@@ -125,26 +143,39 @@ export default function TripExpenseTab({
           </View>
         </View>
 
-        {/* Quản lý thành viên nhóm */}
+        {/* Biểu đồ tròn Donut trực quan hóa chênh lệch chi tiêu */}
+        <ExpenseDonutChart
+          totalSpentVnd={summary?.total_spent_vnd || 0}
+          categoryBreakdown={summary?.category_breakdown || []}
+          memberBreakdown={summary?.member_breakdown || []}
+        />
+
+        {/* Quản lý thành viên nhóm (người dùng tự thêm, không tự sinh sẵn) */}
         <View style={styles.card}>
           <AppText style={styles.cardTitle}>Thành viên trong chuyến đi ({members.length})</AppText>
-          <View style={styles.memberWrap}>
-            {members.map((m) => (
-              <View key={m.id || m.name} style={styles.memberChip}>
-                <AppText style={styles.memberName}>{m.name}</AppText>
-                {members.length > 1 ? (
+          {members.length === 0 ? (
+            <AppText style={styles.muted}>
+              Chưa có thành viên nào. Hãy nhập tên từng người đi cùng bên dưới để theo dõi và chia
+              tiền chính xác.
+            </AppText>
+          ) : (
+            <View style={styles.memberWrap}>
+              {members.map((m) => (
+                <View key={m.id || m.name} style={styles.memberChip}>
+                  <AppText style={styles.memberName}>{m.name}</AppText>
                   <Pressable onPress={() => handleRemoveMember(m.name)} hitSlop={6}>
                     <X size={13} color={colors.inkSubtle} />
                   </Pressable>
-                ) : null}
-              </View>
-            ))}
-          </View>
+                </View>
+              ))}
+            </View>
+          )}
           <View style={styles.addMemberRow}>
             <TextInput
               value={newMemberName}
               onChangeText={setNewMemberName}
-              placeholder="Thêm tên thành viên (vd: Minh, Linh...)"
+              onSubmitEditing={handleAddMember}
+              placeholder="Nhập tên thành viên (vd: An, Minh, Linh...)"
               placeholderTextColor={colors.inkSubtle}
               style={styles.memberInput}
             />
@@ -264,12 +295,17 @@ export default function TripExpenseTab({
 
               <AppText style={styles.fieldLabel}>Số tiền (VND) *</AppText>
               <TextInput
-                value={amountStr}
-                onChangeText={setAmountStr}
+                value={formatBudgetInput(amountDigits)}
+                onChangeText={(txt) => setAmountDigits(txt.replace(/[^\d]/g, ""))}
                 keyboardType="numeric"
-                placeholder="450000"
+                placeholder="450.000"
                 style={styles.input}
               />
+              {amountNum > 0 ? (
+                <AppText style={styles.vndHelper}>
+                  = {amountNum.toLocaleString("vi-VN")} ₫ ({formatVndWords(amountNum)})
+                </AppText>
+              ) : null}
 
               <AppText style={styles.fieldLabel}>Danh mục</AppText>
               <View style={styles.chipWrap}>
@@ -286,38 +322,53 @@ export default function TripExpenseTab({
                 ))}
               </View>
 
-              <AppText style={styles.fieldLabel}>Ai là người trả tiền?</AppText>
-              <View style={styles.chipWrap}>
-                {members.map((m) => (
-                  <Pressable
-                    key={m.name}
-                    onPress={() => setPaidBy(m.name)}
-                    style={[styles.chip, paidBy === m.name && styles.chipActive]}
-                  >
-                    <AppText style={[styles.chipText, paidBy === m.name && styles.chipTextActive]}>
-                      {m.name}
-                    </AppText>
-                  </Pressable>
-                ))}
-              </View>
-
-              <AppText style={styles.fieldLabel}>Chia đều cho những ai?</AppText>
-              <View style={styles.chipWrap}>
-                {members.map((m) => {
-                  const selected = splitMembers.includes(m.name);
-                  return (
+              <AppText style={styles.fieldLabel}>Ai là người trả tiền? *</AppText>
+              {members.length > 0 ? (
+                <View style={styles.chipWrap}>
+                  {members.map((m) => (
                     <Pressable
                       key={m.name}
-                      onPress={() => toggleSplitMember(m.name)}
-                      style={[styles.chip, selected && styles.chipDarkActive]}
+                      onPress={() => setPaidBy(m.name)}
+                      style={[styles.chip, paidBy === m.name && styles.chipActive]}
                     >
-                      <AppText style={[styles.chipText, selected && styles.chipTextActive]}>
+                      <AppText
+                        style={[styles.chipText, paidBy === m.name && styles.chipTextActive]}
+                      >
                         {m.name}
                       </AppText>
                     </Pressable>
-                  );
-                })}
-              </View>
+                  ))}
+                </View>
+              ) : (
+                <TextInput
+                  value={customPayer}
+                  onChangeText={setCustomPayer}
+                  placeholder="Nhập tên người trả tiền (vd: Minh)..."
+                  style={styles.input}
+                />
+              )}
+
+              {members.length > 0 ? (
+                <>
+                  <AppText style={styles.fieldLabel}>Chia đều cho những ai?</AppText>
+                  <View style={styles.chipWrap}>
+                    {members.map((m) => {
+                      const selected = splitMembers.includes(m.name);
+                      return (
+                        <Pressable
+                          key={m.name}
+                          onPress={() => toggleSplitMember(m.name)}
+                          style={[styles.chip, selected && styles.chipDarkActive]}
+                        >
+                          <AppText style={[styles.chipText, selected && styles.chipTextActive]}>
+                            {m.name}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              ) : null}
 
               <AppText style={styles.fieldLabel}>Ghi chú (tùy chọn)</AppText>
               <TextInput
@@ -328,11 +379,13 @@ export default function TripExpenseTab({
               />
 
               <Pressable
-                disabled={isSubmitting || !title.trim() || Number(amountStr) < 1000}
+                disabled={isSubmitting || !title.trim() || amountNum < 1000 || !effectivePayer}
                 onPress={handleSubmitExpense}
                 style={[
                   styles.submitBtn,
-                  (!title.trim() || Number(amountStr) < 1000 || isSubmitting) && { opacity: 0.5 },
+                  (!title.trim() || amountNum < 1000 || !effectivePayer || isSubmitting) && {
+                    opacity: 0.5,
+                  },
                 ]}
               >
                 {isSubmitting ? (
@@ -482,6 +535,7 @@ const styles = StyleSheet.create({
   closeBtn: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
   modalBody: { padding: spacing.base, gap: 10 },
   fieldLabel: { fontSize: 12.5, fontWeight: "600", color: colors.inkSubtle },
+  vndHelper: { fontSize: 12, fontWeight: "600", color: colors.brandDark },
   input: {
     borderWidth: 1,
     borderColor: colors.borderStrong,

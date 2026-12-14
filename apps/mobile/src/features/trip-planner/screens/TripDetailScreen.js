@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AlertTriangle, ArrowLeft, Save, Share2 } from "lucide-react-native";
+import { AlertTriangle, ArrowLeft, Pencil, Save, Share2 } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import FloatingToast from "../../../components/common/FloatingToast";
 import Skeleton from "../../../components/common/Skeleton";
@@ -10,14 +10,17 @@ import {
   buildSavePayload,
   computeTripTotals,
   DEFAULT_MAP_STYLE_URL,
+  FALLBACK_DESTINATIONS,
   formatDateRangeVi,
   formatVndAlways,
   normalizeItemFromPoi,
+  recalculateDaySchedule,
   reindexItemsByDay,
 } from "../models/tripPlannerModel";
 import tripPlannerApi from "../services/tripPlannerApi";
 import AddPlacePickerModal from "../components/AddPlacePickerModal";
-import DateRangeModal from "../components/DateRangeModal";
+import EditTripMetaModal from "../components/EditTripMetaModal";
+import TripCalendarPickerModal from "../components/TripCalendarPickerModal";
 import TripDiscoverTab from "../components/TripDiscoverTab";
 import TripExpenseTab from "../components/TripExpenseTab";
 import TripItineraryTab from "../components/TripItineraryTab";
@@ -76,6 +79,7 @@ function hydrateItinerary(raw) {
     ...raw,
     days_count: Math.max(1, Number(raw.days_count || 1)),
     travelers_count: Math.max(1, Number(raw.travelers_count || 2)),
+    preferences: raw.preferences && typeof raw.preferences === "object" ? raw.preferences : {},
     items: reindexItemsByDay(flatItems),
   };
 }
@@ -83,7 +87,7 @@ function hydrateItinerary(raw) {
 function estimateLocalLegs(items = []) {
   const indexed = reindexItemsByDay(items);
   const out = [];
-  let prevByDay = {};
+  const prevByDay = {};
   for (const it of indexed) {
     const prev = prevByDay[it.day_number];
     if (!prev) {
@@ -117,6 +121,7 @@ export default function TripDetailScreen({ navigation, route }) {
   const [draft, setDraft] = useState(() => hydrateItinerary(route?.params?.initialItinerary));
   const [isLoading, setIsLoading] = useState(!route?.params?.initialItinerary);
   const [mapStyleUrl, setMapStyleUrl] = useState(DEFAULT_MAP_STYLE_URL);
+  const [destinations, setDestinations] = useState(FALLBACK_DESTINATIONS);
   const [activeTab, setActiveTab] = useState("itinerary");
   const [selectedDay, setSelectedDay] = useState(1);
   const [isDirty, setIsDirty] = useState(false);
@@ -128,9 +133,11 @@ export default function TripDetailScreen({ navigation, route }) {
 
   // Modals state
   const [addPlaceOpen, setAddPlaceOpen] = useState(false);
-  const [dateRangeOpen, setDateRangeOpen] = useState(false);
+  const [addPlaceInitialGroup, setAddPlaceInitialGroup] = useState("");
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [editMetaOpen, setEditMetaOpen] = useState(false);
   const [editingStop, setEditingStop] = useState(null);
-  const [customPinTarget, setCustomPinTarget] = useState(null); // { coord, day }
+  const [customPinTarget, setCustomPinTarget] = useState(null);
   const [altTargetStop, setAltTargetStop] = useState(null);
   const [alternatives, setAlternatives] = useState([]);
   const [isLoadingAlts, setIsLoadingAlts] = useState(false);
@@ -146,12 +153,15 @@ export default function TripDetailScreen({ navigation, route }) {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Tải metadata bản đồ
+  // Tải metadata bản đồ & danh mục 63 địa điểm du lịch
   useEffect(() => {
     tripPlannerApi
       .getMeta()
       .then((res) => {
-        if (res?.data?.map?.style_url) setMapStyleUrl(res.data.map.style_url);
+        if (res?.data?.map_config?.style_url) setMapStyleUrl(res.data.map_config.style_url);
+        if (Array.isArray(res?.data?.destinations) && res.data.destinations.length > 0) {
+          setDestinations(res.data.destinations);
+        }
       })
       .catch(() => {});
   }, []);
@@ -181,7 +191,6 @@ export default function TripDetailScreen({ navigation, route }) {
     };
   }, [initialId]);
 
-  // Tải sổ chi tiêu khi vào Tab Chi tiêu hoặc đổi lịch trình
   const loadExpenses = useCallback(async (itineraryId) => {
     if (!itineraryId) return;
     setIsLoadingExpenses(true);
@@ -212,7 +221,6 @@ export default function TripDetailScreen({ navigation, route }) {
   const budgetPct =
     budgetVnd > 0 ? Math.min(100, Math.round((totals.totalEstimatedCostVnd / budgetVnd) * 100)) : 0;
 
-  // Lưu thay đổi & đồng bộ tuyến đường OSRM thật từ Backend
   const persistDraft = useCallback(async (targetDraft, { silent = false } = {}) => {
     if (!targetDraft) return null;
     setIsSaving(true);
@@ -243,7 +251,6 @@ export default function TripDetailScreen({ navigation, route }) {
     return null;
   }, []);
 
-  // Tự động đồng bộ sau 900ms khi người dùng thêm/sửa/xóa điểm để OSRM cập nhật polyline & khoảng cách
   const scheduleAutoSync = useCallback(
     (nextDraft) => {
       setIsDirty(true);
@@ -263,15 +270,49 @@ export default function TripDetailScreen({ navigation, route }) {
   }, []);
 
   const mutateItems = useCallback(
-    (updaterFn, toastMsg) => {
+    (updaterFn, toastMsg, nextDayStartTimes = null) => {
       setDraft((prev) => {
         if (!prev) return prev;
+        const startTimes = nextDayStartTimes || prev.preferences?.day_start_times || {};
         const rawNext = updaterFn(prev.items || []);
-        const nextDraft = { ...prev, items: estimateLocalLegs(rawNext) };
+        const withLegs = estimateLocalLegs(rawNext);
+        const withSchedule = recalculateDaySchedule(withLegs, startTimes);
+        const nextDraft = {
+          ...prev,
+          preferences: nextDayStartTimes
+            ? { ...(prev.preferences || {}), day_start_times: nextDayStartTimes }
+            : prev.preferences || {},
+          items: withSchedule,
+        };
         scheduleAutoSync(nextDraft);
         return nextDraft;
       });
       if (toastMsg) setToast({ type: "success", message: toastMsg });
+    },
+    [scheduleAutoSync],
+  );
+
+  const handleChangeDayStartTime = useCallback(
+    (dayNum, hhmm) => {
+      setDraft((prev) => {
+        if (!prev) return prev;
+        const nextStartTimes = {
+          ...(prev.preferences?.day_start_times || {}),
+          [String(dayNum)]: hhmm,
+        };
+        const withSchedule = recalculateDaySchedule(prev.items || [], nextStartTimes);
+        const nextDraft = {
+          ...prev,
+          preferences: { ...(prev.preferences || {}), day_start_times: nextStartTimes },
+          items: withSchedule,
+        };
+        scheduleAutoSync(nextDraft);
+        return nextDraft;
+      });
+      setToast({
+        type: "info",
+        message: `Đã cập nhật giờ xuất phát Ngày ${dayNum} thành ${hhmm} và tự động trượt lịch.`,
+      });
     },
     [scheduleAutoSync],
   );
@@ -310,7 +351,9 @@ export default function TripDetailScreen({ navigation, route }) {
         if (swapIdx < 0 || swapIdx >= dayArr.length) return items;
         const copy = [...dayArr];
         [copy[idx], copy[swapIdx]] = [copy[swapIdx], copy[idx]];
-        return [...others, ...copy];
+        // Khi đổi thứ tự, bỏ ghim giờ cũ để trượt lại giờ mượt mà
+        const cleared = copy.map((it) => ({ ...it, _pinnedStartTime: false }));
+        return [...others, ...cleared];
       });
     },
     [mutateItems],
@@ -319,25 +362,49 @@ export default function TripDetailScreen({ navigation, route }) {
   const handleSaveEditStop = useCallback(
     (updates) => {
       if (!editingStop) return;
+      const isFirstInDay = Number(editingStop.sort_order) === 1;
+      const editedTimeChanged = updates.start_time && updates.start_time !== editingStop.start_time;
+
+      const nextStartTimes =
+        isFirstInDay && editedTimeChanged
+          ? {
+              ...(draft?.preferences?.day_start_times || {}),
+              [String(updates.day_number || editingStop.day_number)]: updates.start_time,
+            }
+          : null;
+
       mutateItems(
         (items) =>
           items.map((x) =>
             x._localKey === editingStop._localKey
-              ? { ...x, ...updates, price_source: "user_custom" }
+              ? {
+                  ...x,
+                  ...updates,
+                  price_source: "user_custom",
+                  _pinnedStartTime: !isFirstInDay && editedTimeChanged ? true : x._pinnedStartTime,
+                }
               : x,
           ),
-        "Đã cập nhật điểm dừng.",
+        "Đã cập nhật điểm dừng & tự điều chỉnh lại thời gian.",
+        nextStartTimes,
       );
       setEditingStop(null);
     },
-    [editingStop, mutateItems],
+    [editingStop, draft?.preferences?.day_start_times, mutateItems],
   );
 
   const handleRemoveStop = useCallback(
     (stop) => {
       mutateItems(
-        (items) => items.filter((x) => x._localKey !== stop._localKey),
-        `Đã xóa "${stop.custom_name}".`,
+        (items) =>
+          items
+            .filter((x) => x._localKey !== stop._localKey)
+            .map((x) =>
+              Number(x.day_number) === Number(stop.day_number)
+                ? { ...x, _pinnedStartTime: false }
+                : x,
+            ),
+        `Đã xóa "${stop.custom_name}" và cập nhật lại lịch giờ.`,
       );
     },
     [mutateItems],
@@ -433,10 +500,26 @@ export default function TripDetailScreen({ navigation, route }) {
         return nextDraft;
       });
       if (selectedDay > days_count) setSelectedDay(days_count);
-      setDateRangeOpen(false);
+      setCalendarOpen(false);
       setToast({ type: "success", message: `Đã cập nhật lịch trình ${days_count} ngày.` });
     },
     [scheduleAutoSync, selectedDay],
+  );
+
+  const handleSaveTripMeta = useCallback(
+    (metaUpdates) => {
+      setDraft((prev) => {
+        if (!prev) return prev;
+        const nextDraft = { ...prev, ...metaUpdates };
+        persistDraft(nextDraft, { silent: false });
+        return nextDraft;
+      });
+      if (metaUpdates.days_count && selectedDay > metaUpdates.days_count) {
+        setSelectedDay(metaUpdates.days_count);
+      }
+      setEditMetaOpen(false);
+    },
+    [persistDraft, selectedDay],
   );
 
   const handleConfirmShare = useCallback(
@@ -452,7 +535,10 @@ export default function TripDetailScreen({ navigation, route }) {
         if (!targetId) throw new Error("Cần lưu lịch trình trước khi chia sẻ.");
         await tripPlannerApi.shareItinerary(targetId, { caption, is_public: true });
         setShareModalOpen(false);
-        setToast({ type: "success", message: "Đã chia sẻ lịch trình công khai lên Mạng xã hội!" });
+        setToast({
+          type: "success",
+          message: "Đã đăng lịch trình chi tiết lên Mạng xã hội và công khai tại Tab Khám phá!",
+        });
       } catch (err) {
         setToast({ type: "error", message: err?.message || "Không thể chia sẻ lịch trình." });
       } finally {
@@ -462,7 +548,6 @@ export default function TripDetailScreen({ navigation, route }) {
     [draft, isDirty, persistDraft],
   );
 
-  // Handlers Tab Chi tiêu
   const handleUpdateMembers = async (memberNames) => {
     if (!draft?.id) return;
     try {
@@ -499,7 +584,6 @@ export default function TripDetailScreen({ navigation, route }) {
     }
   };
 
-  // Handler khi sao chép lịch trình cộng đồng từ Tab Khám phá
   const handleCloneSuccess = (clonedRaw) => {
     const hydrated = hydrateItinerary(clonedRaw);
     if (!hydrated) return;
@@ -541,7 +625,7 @@ export default function TripDetailScreen({ navigation, route }) {
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
-      {/* Header gọn gàng: Tiêu đề + Cấu hình chuyến đi + Lưu & Chia sẻ */}
+      {/* Header: Tiêu đề (bấm để sửa thông tin chuyến đi) + Sửa + Lưu + Chia sẻ */}
       <View style={styles.headerBar}>
         <Pressable
           onPress={() => navigation.goBack()}
@@ -551,16 +635,19 @@ export default function TripDetailScreen({ navigation, route }) {
           <ArrowLeft size={20} color={colors.inkPrimary} />
         </Pressable>
 
-        <View style={{ flex: 1, gap: 1 }}>
-          <AppText style={styles.headerTitle} numberOfLines={1}>
-            {draft.title}
-          </AppText>
+        <Pressable onPress={() => setEditMetaOpen(true)} style={{ flex: 1, gap: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+            <AppText style={styles.headerTitle} numberOfLines={1}>
+              {draft.title}
+            </AppText>
+            <Pencil size={13} color={colors.brandPrimary} />
+          </View>
           <AppText style={styles.headerSubtitle} numberOfLines={1}>
             {draft.province_name} ·{" "}
             {formatDateRangeVi(draft.start_date, draft.end_date, draft.days_count)} ·{" "}
             {draft.travelers_count} người
           </AppText>
-        </View>
+        </Pressable>
 
         <Pressable
           onPress={() => persistDraft(draft)}
@@ -584,7 +671,7 @@ export default function TripDetailScreen({ navigation, route }) {
         </Pressable>
       </View>
 
-      {/* Thanh theo dõi ngân sách dự tính (tự động cộng trừ & cảnh báo đỏ khi vượt mức) */}
+      {/* Thanh ngân sách dự tính */}
       {budgetVnd > 0 ? (
         <View style={[styles.budgetStrip, isOverBudget && styles.budgetStripDanger]}>
           <View style={styles.budgetTopRow}>
@@ -619,7 +706,7 @@ export default function TripDetailScreen({ navigation, route }) {
         </View>
       ) : null}
 
-      {/* 4 Tab chính: Lịch trình · Chi tiêu · Lộ trình · Khám phá */}
+      {/* 4 Tab chính */}
       <View style={styles.tabBar}>
         {TABS.map((t) => {
           const active = activeTab === t.key;
@@ -644,8 +731,16 @@ export default function TripDetailScreen({ navigation, route }) {
             draft={draft}
             selectedDay={selectedDay}
             onSelectDay={setSelectedDay}
-            onOpenDateRange={() => setDateRangeOpen(true)}
-            onOpenAddPlace={() => setAddPlaceOpen(true)}
+            onChangeDayStartTime={handleChangeDayStartTime}
+            onOpenDateRange={() => setCalendarOpen(true)}
+            onOpenAddPlace={() => {
+              setAddPlaceInitialGroup("");
+              setAddPlaceOpen(true);
+            }}
+            onOpenAddFood={() => {
+              setAddPlaceInitialGroup("food");
+              setAddPlaceOpen(true);
+            }}
             onMoveStop={handleMoveStop}
             onEditStop={setEditingStop}
             onSuggestAlternatives={handleOpenAlternatives}
@@ -663,6 +758,7 @@ export default function TripDetailScreen({ navigation, route }) {
         ) : activeTab === "route" ? (
           <TripRouteMapTab
             draft={draft}
+            destinations={destinations}
             styleUrl={mapStyleUrl}
             selectedDay={selectedDay}
             onSelectDay={setSelectedDay}
@@ -685,18 +781,27 @@ export default function TripDetailScreen({ navigation, route }) {
         provinceName={draft.province_name}
         startDate={draft.start_date}
         targetDay={selectedDay}
+        initialGroup={addPlaceInitialGroup}
         onClose={() => setAddPlaceOpen(false)}
         onAddPlace={handleAddPlace}
         onBookService={handleBookService}
       />
 
-      <DateRangeModal
-        visible={dateRangeOpen}
-        startDate={draft.start_date}
-        endDate={draft.end_date}
+      <TripCalendarPickerModal
+        visible={calendarOpen}
+        startDateIso={draft.start_date}
+        endDateIso={draft.end_date}
         daysCount={draft.days_count}
-        onClose={() => setDateRangeOpen(false)}
-        onConfirm={handleConfirmDateRange}
+        onClose={() => setCalendarOpen(false)}
+        onApply={handleConfirmDateRange}
+      />
+
+      <EditTripMetaModal
+        visible={editMetaOpen}
+        draft={draft}
+        destinations={destinations}
+        onClose={() => setEditMetaOpen(false)}
+        onSave={handleSaveTripMeta}
       />
 
       <EditStopModal
@@ -751,7 +856,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
   },
   iconBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
-  headerTitle: { fontSize: 15.5, fontWeight: "700", color: colors.inkPrimary },
+  headerTitle: { fontSize: 15.5, fontWeight: "700", color: colors.inkPrimary, flexShrink: 1 },
   headerSubtitle: { fontSize: 12, color: colors.inkSubtle, fontWeight: "500" },
   actionIconBtn: {
     width: 38,

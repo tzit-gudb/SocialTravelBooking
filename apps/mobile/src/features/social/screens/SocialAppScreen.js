@@ -31,6 +31,7 @@ import { echo } from "../../../lib/echo";
 import { mobileQueryKeys } from "../../../lib/queryClient";
 import { colors, radius, spacing } from "../../../theme/tokens";
 import socialService from "../services/socialService";
+import tripPlannerApi from "../../trip-planner/services/tripPlannerApi";
 import SocialAvatar from "../components/SocialAvatar";
 import SocialOnboardingView from "../components/SocialOnboardingView";
 import SocialPostCard from "../components/SocialPostCard";
@@ -593,6 +594,27 @@ export default function SocialAppScreen({ navigation }) {
     [navigation],
   );
 
+  const handleCloneItinerary = useCallback(
+    async (sharedItinerary) => {
+      if (!sharedItinerary?.id) return;
+      try {
+        const res = await tripPlannerApi.cloneItinerary(sharedItinerary.id, {});
+        if (res?.data?.id) {
+          navigation.navigate("TripDetail", {
+            itineraryId: res.data.id,
+            initialItinerary: res.data,
+          });
+        }
+      } catch (err) {
+        Alert.alert(
+          "Không thể sao chép lịch trình",
+          err?.message || "Vui lòng đăng nhập hoặc thử lại sau.",
+        );
+      }
+    },
+    [navigation],
+  );
+
   const handleOpenComments = useCallback((post) => {
     setActiveCommentPost(post);
   }, []);
@@ -687,6 +709,7 @@ export default function SocialAppScreen({ navigation }) {
         onDeletePost={handleDeletePost}
         onPressTag={handlePressTag}
         onPressService={handlePressService}
+        onCloneItinerary={handleCloneItinerary}
         onDismissOptimistic={handleDismissOptimisticPost}
       />
     ),
@@ -698,6 +721,7 @@ export default function SocialAppScreen({ navigation }) {
       handleDeletePost,
       handlePressTag,
       handlePressService,
+      handleCloneItinerary,
       handleDismissOptimisticPost,
     ],
   );
