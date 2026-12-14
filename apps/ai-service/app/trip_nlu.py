@@ -138,9 +138,13 @@ def parse_days_safe(span_text: str, full_text: str = "") -> int:
         if not txt:
             continue
         s = vn_unaccent(str(txt)).lower()
+        if re.search(r"\b(?:1|mot)\s*tuan\b", s):
+            return 7
+        if re.search(r"\b(?:2|hai)\s*tuan\b", s):
+            return 14
         m = re.search(r"(\d+)\s*(?:n\d*d|ngay)", s)
         if m:
-            return int(np.clip(int(m.group(1)), 1, 7))
+            return int(np.clip(int(m.group(1)), 1, 14))
         if "cuoi tuan" in s:
             return 2
     return 2
@@ -153,7 +157,7 @@ def parse_travelers_safe(span_text: str, full_text: str = "", group_type: str = 
         s = vn_unaccent(str(txt)).lower()
         m = re.search(r"(\d+)\s*(?:nguoi|ban|khach|thanh vien|dua)", s)
         if m:
-            return int(np.clip(int(m.group(1)), 1, 12))
+            return int(np.clip(int(m.group(1)), 1, 20))
     if group_type == "solo":
         return 1
     if group_type == "couple":

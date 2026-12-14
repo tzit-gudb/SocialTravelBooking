@@ -70,11 +70,17 @@ class TripParseRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=1000)
 
 
+class TripLeg(BaseModel):
+    province_slug: str = Field(..., min_length=2, max_length=80)
+    hub_slug: str | None = None
+    days_count: int = Field(default=2, ge=1, le=7)
+
+
 class TripOverrides(BaseModel):
     province_slug: str | None = None
     hub_slug: str | None = None
-    days_count: int | None = Field(default=None, ge=1, le=7)
-    travelers_count: int | None = Field(default=None, ge=1, le=12)
+    days_count: int | None = Field(default=None, ge=1, le=14)
+    travelers_count: int | None = Field(default=None, ge=1, le=20)
     budget_vnd: int | None = Field(default=None, ge=300_000, le=500_000_000)
     max_pois_per_day: int | None = Field(default=None, ge=2, le=6)
     group_type: str | None = None
@@ -88,6 +94,7 @@ class TripGenerateRequest(BaseModel):
     mode: str = Field(default="auto", description="'form' (skip NLU, use structured overrides) | 'prompt' | 'auto'")
     prompt: str | None = Field(default=None, max_length=1000)
     overrides: TripOverrides | None = None
+    legs: list[TripLeg] | None = None
     live_stb_services: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -173,10 +180,12 @@ def trip_generate(payload: TripGenerateRequest):
         raise HTTPException(status_code=503, detail=trip_load_error or "Trip Planner models are not loaded.")
     try:
         ov = payload.overrides.model_dump(exclude_none=True) if payload.overrides else None
+        legs_raw = [leg.model_dump(exclude_none=True) for leg in payload.legs] if payload.legs else None
         return trip_engine.generate(
             prompt=payload.prompt,
             overrides=ov,
             mode=payload.mode,
+            legs=legs_raw,
             live_stb_services=payload.live_stb_services,
         )
     except ValueError as exc:

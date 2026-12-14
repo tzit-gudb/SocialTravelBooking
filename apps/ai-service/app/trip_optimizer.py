@@ -152,13 +152,27 @@ class TripRouteOptimizer:
         want_bud = ("budget_backpack" in vibes) or ("avoid_expensive" in avoids)
 
         # Ưu tiên tuyệt đối chỗ ở sống từ PostgreSQL SocialTravelBooking (phủ đủ 34 tỉnh/thành!)
+        # Kèm khiên khoảng cách địa lý (<= 65 km từ tâm hub/tỉnh) để tuyệt đối không bao giờ chọn nhầm khách sạn lệch tỉnh
+        prov_center = hub_center
+        if prov_center is None:
+            prov_pois = [r for r in self.ranker.records if r.get("province_slug") == prov]
+            if prov_pois:
+                prov_center = (
+                    float(np.median([r["lat"] for r in prov_pois])),
+                    float(np.median([r["lng"] for r in prov_pois])),
+                )
+
         live_stays = [
             s
             for s in (live_stb_services or [])
             if str(s.get("sub_category") or s.get("stb_type") or "").lower() in {"hotel", "homestay"}
             and s.get("lat") is not None
             and s.get("lng") is not None
-            and str(s.get("province_slug") or prov) == prov
+            and str(s.get("province_slug") or "") == prov
+            and (
+                prov_center is None
+                or haversine_km_scalar(prov_center[0], prov_center[1], float(s["lat"]), float(s["lng"])) <= 65.0
+            )
         ]
         if live_stays:
             best_live: dict[str, Any] | None = None
