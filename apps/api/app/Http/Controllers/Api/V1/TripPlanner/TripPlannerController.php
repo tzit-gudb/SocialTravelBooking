@@ -33,7 +33,7 @@ class TripPlannerController extends Controller
             'province_slug' => ['nullable', 'string', 'max:80'],
             'sub_location_slug' => ['nullable', 'string', 'max:80'],
             'poi_category' => ['nullable', 'string', 'max:40'],
-            'smart_group' => ['nullable', 'string', 'in:destination,food,cafe,nightlife,stay'],
+            'smart_group' => ['nullable', 'string', 'in:destination,food,cafe,nightlife,other,stay'],
             'source' => ['nullable', 'string', 'in:osm,stb_service,custom'],
             'bbox' => ['nullable', 'string', 'max:100'],
             'min_lat' => ['nullable', 'numeric', 'between:-90,90'],
@@ -62,8 +62,9 @@ class TripPlannerController extends Controller
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:120'],
             'province_slug' => ['nullable', 'string', 'max:80'],
+            'sub_location_slug' => ['nullable', 'string', 'max:80'],
             'poi_category' => ['nullable', 'string', 'max:40'],
-            'smart_group' => ['nullable', 'string', 'in:destination,food,cafe,nightlife,stay'],
+            'smart_group' => ['nullable', 'string', 'in:destination,food,cafe,nightlife,other,stay'],
             'bbox' => ['nullable', 'string', 'max:100'],
             'min_lat' => ['nullable', 'numeric', 'between:-90,90'],
             'min_lng' => ['nullable', 'numeric', 'between:-180,180'],
@@ -142,9 +143,13 @@ class TripPlannerController extends Controller
             'title' => ['nullable', 'string', 'max:200'],
             'province_slug' => ['nullable', 'string', 'max:80'],
             'hub_slug' => ['nullable', 'string', 'max:80'],
+            'legs' => ['nullable', 'array', 'max:4'],
+            'legs.*.province_slug' => ['required_with:legs', 'string', 'max:80'],
+            'legs.*.hub_slug' => ['nullable', 'string', 'max:80'],
+            'legs.*.days_count' => ['required_with:legs', 'integer', 'min:1', 'max:7'],
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
-            'days_count' => ['nullable', 'integer', 'min:1', 'max:7'],
+            'days_count' => ['nullable', 'integer', 'min:1', 'max:14'],
             'travelers_count' => ['nullable', 'integer', 'min:1', 'max:20'],
             'budget_vnd' => ['nullable', 'integer', 'min:300000', 'max:500000000'],
             'max_pois_per_day' => ['nullable', 'integer', 'min:2', 'max:6'],
@@ -158,7 +163,7 @@ class TripPlannerController extends Controller
             'save' => ['nullable', 'boolean'],
         ]);
 
-        if (empty($validated['prompt']) && empty($validated['province_slug'])) {
+        if (empty($validated['prompt']) && empty($validated['province_slug']) && empty($validated['legs'])) {
             return response()->json([
                 'success' => false,
                 'message' => 'Vui lòng nhập yêu cầu chuyến đi hoặc chọn tỉnh/thành phố điểm đến.',

@@ -138,6 +138,7 @@ class SocialService
                 'media',
                 'tags:id,name,display_name',
                 'service:id,name,type,base_price,price_unit',
+                'sharedItinerary.items',
             ]);
 
         if ($tab === 'mine') {
@@ -1189,6 +1190,54 @@ class SocialService
                 'base_price' => (float) $post->service->base_price,
                 'price_unit' => $post->service->price_unit,
             ] : null,
+            'shared_itinerary' => $this->formatSharedItinerary($post),
+        ];
+    }
+
+    private function formatSharedItinerary(Post $post): ?array
+    {
+        $itin = $post->relationLoaded('sharedItinerary') ? $post->sharedItinerary : null;
+        if (! $itin) {
+            return null;
+        }
+        $items = $itin->relationLoaded('items')
+            ? $itin->items
+            : $itin->items()->orderBy('day_number')->orderBy('sort_order')->get();
+
+        $days = [];
+        foreach ($items->groupBy('day_number') as $dayNum => $dayItems) {
+            $days[] = [
+                'day_number' => (int) $dayNum,
+                'items' => $dayItems->map(fn ($it) => [
+                    'id' => $it->id,
+                    'sort_order' => (int) $it->sort_order,
+                    'start_time' => $it->start_time,
+                    'duration_min' => (int) $it->duration_min,
+                    'custom_name' => $it->custom_name,
+                    'poi_category' => $it->poi_category,
+                    'estimated_cost_vnd' => (int) $it->estimated_cost_vnd,
+                    'service_id' => $it->service_id,
+                    'is_bookable_stb' => $it->service_id !== null,
+                ])->values()->all(),
+            ];
+        }
+
+        return [
+            'id' => $itin->id,
+            'title' => $itin->title,
+            'province_slug' => $itin->province_slug,
+            'province_name' => $itin->province_name,
+            'start_date' => $itin->start_date?->format('Y-m-d'),
+            'end_date' => $itin->end_date?->format('Y-m-d'),
+            'days_count' => (int) $itin->days_count,
+            'travelers_count' => (int) $itin->travelers_count,
+            'budget_vnd' => $itin->budget_vnd,
+            'total_estimated_cost_vnd' => (int) $itin->total_estimated_cost_vnd,
+            'total_distance_km' => round((float) $itin->total_distance_km, 1),
+            'total_travel_minutes' => (int) $itin->total_travel_minutes,
+            'items_count' => $items->count(),
+            'clones_count' => (int) ($itin->clones_count ?? 0),
+            'days' => $days,
         ];
     }
 

@@ -215,12 +215,14 @@ class ImportVietnamPoisCommand extends Command
             $loc = $svc->location;
             $parent = $loc?->parent;
             $locSlug = $loc?->slug ?: 'da-nang';
-            $provSlug = $parent?->slug ?: ($locSlug);
+            $provSlug = $parent?->slug ?: $locSlug;
             $provName = $parent?->name ?: ($loc?->name ?: 'Thành phố Đà Nẵng');
 
-            $geo = self::LOCATION_FALLBACK_COORDS[$locSlug]
+            $geoMatch = self::LOCATION_FALLBACK_COORDS[$locSlug]
                 ?? self::LOCATION_FALLBACK_COORDS[$provSlug]
-                ?? self::LOCATION_FALLBACK_COORDS['da-nang'];
+                ?? null;
+            $geo = $geoMatch ?? self::LOCATION_FALLBACK_COORDS['da-nang'];
+            $resolvedProvSlug = $geoMatch ? $geoMatch['province_slug'] : $provSlug;
 
             // Ưu tiên tọa độ thật lưu trên bảng services; fallback theo tâm địa điểm + lệch nhỏ xác định
             if ($svc->latitude !== null && $svc->longitude !== null) {
@@ -249,7 +251,7 @@ class ImportVietnamPoisCommand extends Command
                 'service_id' => $svc->id,
                 'name' => Str::limit($svc->name, 255, ''),
                 'name_unaccent' => Str::limit(Str::lower(Str::ascii($svc->name)), 255, ''),
-                'province_slug' => $geo['province_slug'],
+                'province_slug' => $resolvedProvSlug,
                 'province_name' => $provName,
                 'sub_location_slug' => $parent ? $locSlug : null,
                 'district_name' => null,

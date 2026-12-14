@@ -544,6 +544,10 @@ class TripPlannerTest extends TestCase
         $createRes->assertCreated()->assertJsonPath('data.days_count', 2);
         $itinId = (int) $createRes->json('data.id');
 
+        // Ban đầu không tự động sinh thành viên (để người dùng tự thêm)
+        $initExp = $this->getJson("/api/v1/trip-planner/itineraries/{$itinId}/expenses");
+        $initExp->assertOk()->assertJsonCount(0, 'data.members');
+
         // Cập nhật thành viên & ghi 2 khoản chi nhóm (Việt trả 900k chia 3, Minh trả 300k chia 3 -> mỗi người 400k, Nam trả Việt 400k, Minh trả Việt 100k)
         $this->putJson("/api/v1/trip-planner/itineraries/{$itinId}/members", [
             'members' => ['Việt', 'Minh', 'Nam'],
@@ -560,7 +564,7 @@ class TripPlannerTest extends TestCase
 
         $expRes = $this->postJson("/api/v1/trip-planner/itineraries/{$itinId}/expenses", [
             'title' => 'Tiền cafe sáng',
-            'category' => 'food',
+            'category' => 'transport',
             'amount_vnd' => 300000,
             'paid_by' => 'Minh',
             'split_type' => 'equal',
@@ -568,7 +572,9 @@ class TripPlannerTest extends TestCase
         ]);
         $expRes->assertCreated()
             ->assertJsonPath('data.total_spent_vnd', 1200000)
-            ->assertJsonPath('data.average_per_member_vnd', 400000);
+            ->assertJsonPath('data.average_per_member_vnd', 400000)
+            ->assertJsonCount(2, 'data.category_breakdown')
+            ->assertJsonCount(2, 'data.member_breakdown');
         $settlements = $expRes->json('data.settlements');
         $this->assertCount(2, $settlements);
         $this->assertSame(500000, (int) collect($settlements)->sum('amount_vnd'));

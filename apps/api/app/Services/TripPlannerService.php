@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Location;
 use App\Models\SocialProfile;
 use App\Models\TripItinerary;
 use App\Models\TripItineraryItem;
@@ -35,6 +36,7 @@ class TripPlannerService
         return [
             'provinces' => $catalog['provinces_34'] ?? [],
             'key_hubs' => $catalog['key_hubs'] ?? [],
+            'destinations' => $this->buildDestinationsCatalog($catalog),
             'categories' => config('trip_planner.categories', []),
             'vibe_tags' => config('trip_planner.vibe_tags', []),
             'avoid_tags' => config('trip_planner.avoid_tags', []),
@@ -48,6 +50,97 @@ class TripPlannerService
                 'stb_services_synced' => VietnamPoi::query()->where('source', 'stb_service')->count(),
             ],
         ];
+    }
+
+    /**
+     * Tổng hợp toàn bộ địa điểm du lịch (34 tỉnh/thành + các điểm du lịch con trong bảng locations)
+     * kèm ghi chú thuộc tỉnh/thành nào và tọa độ tâm để phục vụ Autocomplete & Lọc bản đồ.
+     *
+     * @param  array<string, mixed>  $catalog
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildDestinationsCatalog(array $catalog): array
+    {
+        $provAliases = [];
+        foreach (($catalog['provinces_34'] ?? []) as $p) {
+            if (! empty($p['slug'])) {
+                $provAliases[(string) $p['slug']] = $p['aliases'] ?? [];
+            }
+        }
+
+        // Lấy tọa độ trung bình thực tế từ bảng vietnam_pois cho từng tỉnh & hub
+        $provCoords = DB::table('vietnam_pois')
+            ->select('province_slug', DB::raw('AVG(lat) as lat'), DB::raw('AVG(lng) as lng'))
+            ->groupBy('province_slug')
+            ->get()
+            ->keyBy('province_slug');
+
+        $hubCoords = DB::table('vietnam_pois')
+            ->select('sub_location_slug', DB::raw('AVG(lat) as lat'), DB::raw('AVG(lng) as lng'))
+            ->whereNotNull('sub_location_slug')
+            ->groupBy('sub_location_slug')
+            ->get()
+            ->keyBy('sub_location_slug');
+
+        $locations = Location::query()
+            ->with('parent')
+            ->orderByRaw('CASE WHEN parent_id IS NOT NULL THEN 0 ELSE 1 END ASC')
+            ->orderByDesc('is_popular')
+            ->orderBy('name')
+            ->get();
+
+        $out = [];
+        $seen = [];
+
+        foreach ($locations as $loc) {
+            $isHub = $loc->parent_id !== null && $loc->parent !== null;
+            $provSlug = $isHub ? (string) $loc->parent->slug : (string) $loc->slug;
+            $provName = $isHub ? (string) $loc->parent->name : (string) $loc->name;
+            $key = ($isHub ? 'hub:' : 'prov:').$loc->slug;
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+
+            $coordRow = $isHub
+                ? ($hubCoords->get($loc->slug) ?? $provCoords->get($provSlug))
+                : $provCoords->get($provSlug);
+
+            $out[] = [
+                'slug' => (string) $loc->slug,
+                'name' => (string) $loc->name,
+                'type' => $isHub ? 'hub' : 'province',
+                'province_slug' => $provSlug,
+                'province_name' => $provName,
+                'hub_slug' => $isHub ? (string) $loc->slug : null,
+                'subtitle' => $isHub ? 'Thuộc '.$provName : 'Tỉnh / Thành phố',
+                'is_popular' => (bool) $loc->is_popular,
+                'lat' => $coordRow ? round((float) $coordRow->lat, 5) : null,
+                'lng' => $coordRow ? round((float) $coordRow->lng, 5) : null,
+                'aliases' => $isHub ? [Str::lower(Str::ascii($loc->name))] : ($provAliases[$provSlug] ?? []),
+            ];
+        }
+
+        // Fallback nếu bảng locations trống trong môi trường test
+        if ($out === []) {
+            foreach (($catalog['provinces_34'] ?? []) as $p) {
+                $out[] = [
+                    'slug' => (string) $p['slug'],
+                    'name' => (string) $p['name'],
+                    'type' => 'province',
+                    'province_slug' => (string) $p['slug'],
+                    'province_name' => (string) $p['name'],
+                    'hub_slug' => null,
+                    'subtitle' => 'Tỉnh / Thành phố',
+                    'is_popular' => false,
+                    'lat' => null,
+                    'lng' => null,
+                    'aliases' => $p['aliases'] ?? [],
+                ];
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -173,6 +266,7 @@ class TripPlannerService
                 'food' => ['food'],
                 'cafe' => ['cafe'],
                 'nightlife' => ['shopping_nightlife'],
+                'other' => ['shopping_nightlife', 'entertainment'],
                 'stay' => ['stay', 'stb_service'],
             ];
             $cats = $groupMap[(string) $filters['smart_group']] ?? null;
@@ -269,7 +363,15 @@ class TripPlannerService
         if (! empty($input['start_date']) && ! empty($input['end_date']) && empty($input['days_count'])) {
             $d1 = Carbon::parse((string) $input['start_date'])->startOfDay();
             $d2 = Carbon::parse((string) $input['end_date'])->startOfDay();
-            $input['days_count'] = max(1, min(7, (int) $d1->diffInDays($d2) + 1));
+            $input['days_count'] = max(1, min(14, (int) $d1->diffInDays($d2) + 1));
+        }
+
+        if (! empty($input['legs']) && is_array($input['legs'])) {
+            $payload['legs'] = array_values(array_map(fn (array $lg) => [
+                'province_slug' => (string) $lg['province_slug'],
+                'hub_slug' => $lg['hub_slug'] ?? null,
+                'days_count' => max(1, min(7, (int) ($lg['days_count'] ?? 2))),
+            ], $input['legs']));
         }
 
         $overrideKeys = [
@@ -295,14 +397,23 @@ class TripPlannerService
             $payload['overrides'] = $overrides;
         }
 
-        // Gửi kèm danh sách dịch vụ STB sống từ PostgreSQL (đã phủ 34 tỉnh/thành) để AI neo chỗ ở gần nhất!
-        $targetProv = (string) ($input['province_slug'] ?? '');
+        // Gửi kèm danh sách dịch vụ STB sống từ PostgreSQL (phủ 34 tỉnh/thành) theo đúng tỉnh hoặc toàn quốc cho đa chặng
+        $targetProvs = [];
+        if (! empty($payload['legs'])) {
+            foreach ($payload['legs'] as $lg) {
+                $targetProvs[] = (string) $lg['province_slug'];
+            }
+        } elseif (! empty($input['province_slug'])) {
+            $targetProvs[] = (string) $input['province_slug'];
+        }
+        $targetProvs = array_values(array_unique(array_filter($targetProvs)));
+
         $liveStbQuery = VietnamPoi::query()->where('source', 'stb_service');
-        if ($targetProv !== '') {
-            $liveStbQuery->where('province_slug', $targetProv);
+        if ($targetProvs !== []) {
+            $liveStbQuery->whereIn('province_slug', $targetProvs);
         }
         $payload['live_stb_services'] = $liveStbQuery
-            ->limit(150)
+            ->limit(200)
             ->get()
             ->map(fn (VietnamPoi $p) => [
                 'external_id' => $p->external_id,
@@ -328,6 +439,8 @@ class TripPlannerService
         $parsed = $aiResult['parsed'] ?? [];
         $days = $aiResult['days'] ?? [];
         $stayAnchor = $aiResult['stay_anchor'] ?? null;
+        $stayAnchors = is_array($aiResult['stay_anchors'] ?? null) ? $aiResult['stay_anchors'] : [];
+        $legsMeta = is_array($aiResult['legs'] ?? null) ? $aiResult['legs'] : [];
 
         // Ánh xạ external_id -> bản ghi thật trong PostgreSQL vietnam_pois (để lấy poi_id, service_id, image_url mới nhất)
         $extIds = [];
@@ -340,6 +453,11 @@ class TripPlannerService
         }
         if (is_array($stayAnchor) && ! empty($stayAnchor['external_id'])) {
             $extIds[] = (string) $stayAnchor['external_id'];
+        }
+        foreach ($stayAnchors as $sa) {
+            if (is_array($sa) && ! empty($sa['external_id'])) {
+                $extIds[] = (string) $sa['external_id'];
+            }
         }
         $poisByExt = $extIds !== []
             ? VietnamPoi::query()->whereIn('external_id', array_values(array_unique($extIds)))->get()->keyBy('external_id')
@@ -379,34 +497,53 @@ class TripPlannerService
             }
         }
 
-        // Bổ sung gợi ý lưu trú vào cuối ngày 1 nếu chuyến đi >= 2 ngày
-        if (is_array($stayAnchor) && ! empty($stayAnchor['name'])) {
-            $stayExt = (string) ($stayAnchor['external_id'] ?? '');
+        // Bổ sung gợi ý lưu trú vào cuối ngày đầu của mỗi chặng (đơn chặng -> ngày 1; đa chặng -> ngày bắt đầu mỗi tỉnh)
+        $staysToInsert = [];
+        if (count($stayAnchors) >= 2 && $legsMeta !== []) {
+            $legStartDay = [];
+            $cursor = 1;
+            foreach ($legsMeta as $lg) {
+                $legStartDay[(int) ($lg['leg_index'] ?? 1)] = $cursor;
+                $cursor += max(1, (int) ($lg['days_count'] ?? 1));
+            }
+            foreach ($stayAnchors as $sa) {
+                if (is_array($sa) && ! empty($sa['name'])) {
+                    $idx = (int) ($sa['leg_index'] ?? 1);
+                    $staysToInsert[] = ['day' => $legStartDay[$idx] ?? 1, 'anchor' => $sa];
+                }
+            }
+        } elseif (is_array($stayAnchor) && ! empty($stayAnchor['name'])) {
+            $staysToInsert[] = ['day' => 1, 'anchor' => $stayAnchor];
+        }
+
+        foreach ($staysToInsert as $entry) {
+            $sa = $entry['anchor'];
+            $stayExt = (string) ($sa['external_id'] ?? '');
             /** @var VietnamPoi|null $stayPoi */
             $stayPoi = $stayExt !== '' ? $poisByExt->get($stayExt) : null;
             $flatItems[] = [
-                'day_number' => 1,
+                'day_number' => (int) $entry['day'],
                 'sort_order' => 99,
                 'time_slot' => 'stay',
                 'start_time' => '21:30',
                 'duration_min' => 60,
                 'poi_id' => $stayPoi?->id,
-                'service_id' => $stayPoi?->service_id ?? ($stayAnchor['service_id'] ?? null),
+                'service_id' => $stayPoi?->service_id ?? ($sa['service_id'] ?? null),
                 'external_id' => $stayExt !== '' ? $stayExt : null,
-                'custom_name' => (string) $stayAnchor['name'],
-                'address' => $stayPoi?->address ?? ($stayAnchor['address'] ?? null),
-                'lat' => (float) $stayAnchor['lat'],
-                'lng' => (float) $stayAnchor['lng'],
+                'custom_name' => (string) $sa['name'],
+                'address' => $stayPoi?->address ?? ($sa['address'] ?? null),
+                'lat' => (float) $sa['lat'],
+                'lng' => (float) $sa['lng'],
                 'poi_category' => $stayPoi?->poi_category ?? 'stay',
-                'price_source' => (string) ($stayAnchor['price_source'] ?? 'ai_estimated'),
-                'estimated_cost_vnd' => max(0, (int) ($stayAnchor['total_stay_cost_vnd'] ?? $stayAnchor['nightly_cost_vnd'] ?? 0)),
+                'price_source' => (string) ($sa['price_source'] ?? 'ai_estimated'),
+                'estimated_cost_vnd' => max(0, (int) ($sa['total_stay_cost_vnd'] ?? $sa['nightly_cost_vnd'] ?? 0)),
                 'estimated_cost_low_vnd' => null,
                 'estimated_cost_high_vnd' => null,
-                'image_url' => $stayPoi?->image_url ?? ($stayAnchor['image_url'] ?? null),
+                'image_url' => $stayPoi?->image_url ?? ($sa['image_url'] ?? null),
                 'notes' => sprintf(
                     'Lưu trú gợi ý (%d phòng × %d đêm)',
-                    (int) ($stayAnchor['rooms'] ?? 1),
-                    (int) ($stayAnchor['nights'] ?? 1)
+                    (int) ($sa['rooms'] ?? 1),
+                    (int) ($sa['nights'] ?? 1)
                 ),
                 'ai_reason' => 'Điểm lưu trú trung tâm phù hợp ngân sách & nhóm du lịch',
             ];
@@ -936,8 +1073,14 @@ class TripPlannerService
         );
 
         foreach ($items->groupBy('day_number') as $dayNum => $dayItems) {
-            $stopNames = $dayItems->take(5)->pluck('custom_name')->implode(' → ');
-            $lines[] = "Ngày {$dayNum}: {$stopNames}";
+            $lines[] = "📅 Ngày {$dayNum}:";
+            foreach ($dayItems as $st) {
+                $timePrefix = $st->start_time ? "[{$st->start_time}] " : '';
+                $costTag = $st->estimated_cost_vnd > 0
+                    ? ' (~'.number_format((int) $st->estimated_cost_vnd, 0, ',', '.').'đ)'
+                    : '';
+                $lines[] = "  • {$timePrefix}{$st->custom_name}{$costTag}";
+            }
         }
 
         $provTag = Str::of($itinerary->province_slug)->replace('-', '')->value();

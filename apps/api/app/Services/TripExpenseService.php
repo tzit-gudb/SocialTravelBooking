@@ -120,13 +120,46 @@ class TripExpenseService
             }
         }
 
-        $memberCount = max(1, count($members));
+        $memberCount = max(1, count($members) > 0 ? count($members) : count($paidMap));
+
+        // Thống kê theo danh mục & theo thành viên đã chi (phục vụ Biểu đồ tròn Donut)
+        $catTotals = [];
+        foreach ($expenses as $exp) {
+            $catKey = (string) ($exp->category ?: 'other');
+            $catTotals[$catKey] = ($catTotals[$catKey] ?? 0) + (int) $exp->amount_vnd;
+        }
+        arsort($catTotals);
+        $categoryBreakdown = [];
+        foreach ($catTotals as $catKey => $amt) {
+            $categoryBreakdown[] = [
+                'category' => $catKey,
+                'amount_vnd' => (int) $amt,
+                'percentage' => $totalSpent > 0 ? round(($amt / $totalSpent) * 100, 1) : 0.0,
+            ];
+        }
+
+        $memberBreakdown = [];
+        foreach ($paidMap as $name => $paid) {
+            if ($paid <= 0) {
+                continue;
+            }
+            $memberBreakdown[] = [
+                'name' => $name,
+                'amount_vnd' => (int) round($paid),
+                'percentage' => $totalSpent > 0 ? round(($paid / $totalSpent) * 100, 1) : 0.0,
+            ];
+        }
+        usort($memberBreakdown, fn ($a, $b) => $b['amount_vnd'] <=> $a['amount_vnd']);
 
         return [
             'members' => $members,
             'total_spent_vnd' => $totalSpent,
-            'average_per_member_vnd' => (int) round($totalSpent / $memberCount),
+            'average_per_member_vnd' => count($members) > 0 || count($paidMap) > 0
+                ? (int) round($totalSpent / $memberCount)
+                : 0,
             'expenses_count' => count($formatted),
+            'category_breakdown' => $categoryBreakdown,
+            'member_breakdown' => $memberBreakdown,
             'balances' => $balances,
             'settlements' => $settlements,
             'expenses' => $formatted,
@@ -261,13 +294,8 @@ class TripExpenseService
             }, $itinerary->members, array_keys($itinerary->members)));
         }
 
-        $count = max(1, min(12, (int) ($itinerary->travelers_count ?: 2)));
-        $defaults = [['id' => 'm1', 'name' => 'Tôi']];
-        for ($i = 2; $i <= $count; $i++) {
-            $defaults[] = ['id' => 'm'.$i, 'name' => 'Bạn '.$i];
-        }
-
-        return $defaults;
+        // Không tự động sinh thành viên mặc định — để người dùng tự chủ động thêm thành viên nhóm
+        return [];
     }
 
     /**
