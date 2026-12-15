@@ -39,6 +39,7 @@ import { SocialFeedSkeleton } from "../components/SocialSkeletons";
 import CreatePostBottomSheet from "../components/CreatePostBottomSheet";
 import CommentsBottomSheet from "../components/CommentsBottomSheet";
 import EditProfileBottomSheet from "../components/EditProfileBottomSheet";
+import ReportContentModal from "../components/ReportContentModal";
 import SocialSearchTab from "../components/SocialSearchTab";
 import SocialActivityTab from "../components/SocialActivityTab";
 import SocialProfileTab from "../components/SocialProfileTab";
@@ -79,6 +80,7 @@ export default function SocialAppScreen({ navigation }) {
   // BottomSheets
   const [composeVisible, setComposeVisible] = useState(false);
   const [activeCommentPost, setActiveCommentPost] = useState(null);
+  const [reportTarget, setReportTarget] = useState(null);
   const [editProfileVisible, setEditProfileVisible] = useState(false);
 
   const isSocialReady = Boolean(isAuthenticated && socialProfile);
@@ -619,6 +621,41 @@ export default function SocialAppScreen({ navigation }) {
     setActiveCommentPost(post);
   }, []);
 
+  const handlePressAuthor = useCallback(
+    (authorId) => {
+      if (!authorId) return;
+      if (user?.id && Number(authorId) === Number(user.id)) {
+        setActiveTab("profile");
+        return;
+      }
+      navigation.navigate("SocialUserProfile", { userId: authorId });
+    },
+    [navigation, user?.id],
+  );
+
+  const handleReportPost = useCallback((post) => {
+    if (!post?.id) return;
+    setReportTarget({
+      type: "post",
+      id: post.id,
+      excerpt: post.content,
+      authorName: post.author?.display_name,
+    });
+  }, []);
+
+  const handleReportComment = useCallback((comment) => {
+    if (!comment?.id) return;
+    setActiveCommentPost(null);
+    setTimeout(() => {
+      setReportTarget({
+        type: "comment",
+        id: comment.id,
+        excerpt: comment.content,
+        authorName: comment.author?.display_name,
+      });
+    }, 220);
+  }, []);
+
   const handleBackToBooking = () => {
     if (navigation.canGoBack()) {
       navigation.goBack();
@@ -711,6 +748,8 @@ export default function SocialAppScreen({ navigation }) {
         onPressService={handlePressService}
         onCloneItinerary={handleCloneItinerary}
         onDismissOptimistic={handleDismissOptimisticPost}
+        onPressAuthor={handlePressAuthor}
+        onReportPost={handleReportPost}
       />
     ),
     [
@@ -723,6 +762,8 @@ export default function SocialAppScreen({ navigation }) {
       handlePressService,
       handleCloneItinerary,
       handleDismissOptimisticPost,
+      handlePressAuthor,
+      handleReportPost,
     ],
   );
 
@@ -776,6 +817,9 @@ export default function SocialAppScreen({ navigation }) {
           onOpenComments={(post) => setActiveCommentPost(post)}
           onDeletePost={handleDeletePost}
           onPressService={handlePressService}
+          onPressAuthor={handlePressAuthor}
+          onReportPost={handleReportPost}
+          onCloneItinerary={handleCloneItinerary}
           onFollowChanged={(res) => {
             if (typeof res?.viewer_following_count === "number") {
               setSocialProfile((prev) =>
@@ -788,7 +832,12 @@ export default function SocialAppScreen({ navigation }) {
     }
 
     if (activeTab === "activity") {
-      return <SocialActivityTab onUnreadCountChange={setUnreadActivity} />;
+      return (
+        <SocialActivityTab
+          onUnreadCountChange={setUnreadActivity}
+          onPressAuthor={handlePressAuthor}
+        />
+      );
     }
 
     if (activeTab === "profile") {
@@ -1004,6 +1053,15 @@ export default function SocialAppScreen({ navigation }) {
         myProfile={socialProfile}
         onClose={() => setActiveCommentPost(null)}
         onCommentAdded={handleCommentAdded}
+        onPressAuthor={handlePressAuthor}
+        onReportComment={handleReportComment}
+      />
+
+      {/* BottomSheet Báo cáo bài viết / bình luận vi phạm */}
+      <ReportContentModal
+        visible={Boolean(reportTarget)}
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
       />
 
       {/* BottomSheet Chỉnh sửa hồ sơ MXH */}

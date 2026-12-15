@@ -89,6 +89,36 @@ export const socialService = {
     return response?.data || null;
   },
 
+  async getUserPosts(userId, { page = 1, perPage = 15 } = {}) {
+    const response = await apiClient.get(
+      `/social/users/${userId}/posts?page=${page}&per_page=${perPage}`,
+    );
+    return {
+      items: Array.isArray(response?.data) ? response.data : [],
+      meta: response?.meta || { current_page: 1, last_page: 1, total: 0 },
+    };
+  },
+
+  async getUserItineraries(userId) {
+    const response = await apiClient.get(`/social/users/${userId}/itineraries`);
+    return Array.isArray(response?.data) ? response.data : [];
+  },
+
+  async reportContent({ reportable_type, reportable_id, category, details = "" }) {
+    const response = await apiClient.post("/social/reports", {
+      reportable_type,
+      reportable_id,
+      category,
+      details: String(details || "").trim() || null,
+    });
+    return {
+      data: response?.data || null,
+      message:
+        response?.message ||
+        "Đã gửi báo cáo tới quản trị viên. Cảm ơn bạn đã góp phần bảo vệ cộng đồng!",
+    };
+  },
+
   async toggleFollow(userId) {
     const response = await apiClient.post(`/social/users/${userId}/follow`, {});
     return response?.data || null;

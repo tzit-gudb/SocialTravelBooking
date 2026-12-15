@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Flame,
   MapPin,
+  MessageCircle,
   Phone,
   ShieldCheck,
   Star,
@@ -20,6 +21,7 @@ import {
 import AppText from "../../../components/common/AppText";
 import Skeleton from "../../../components/common/Skeleton";
 import { colors, radius, spacing, touchTarget } from "../../../theme/tokens";
+import { useAuth } from "../../../hooks/useAuth";
 import { echo } from "../../../lib/echo";
 import { mobileQueryKeys } from "../../../lib/queryClient";
 import exploreService from "../services/exploreService";
@@ -68,6 +70,7 @@ function formatSlotDate(isoDate) {
 export default function ServiceDetailScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
+  const { isAuthenticated } = useAuth();
 
   const initialPreview = route?.params?.tour || null;
   const serviceId = route?.params?.serviceId || initialPreview?.id;
@@ -301,11 +304,41 @@ export default function ServiceDetailScreen({ navigation, route }) {
                     </AppText>
                   </View>
                 </View>
-                {service.provider.phone ? (
-                  <View style={styles.phoneBadge}>
-                    <Phone size={13} color={colors.brandPrimary} />
-                  </View>
-                ) : null}
+                <View style={styles.providerActions}>
+                  <Pressable
+                    onPress={() => {
+                      if (!isAuthenticated) {
+                        Alert.alert(
+                          "Đăng nhập để nhắn tin",
+                          "Vui lòng đăng nhập tài khoản để nhắn tin trao đổi trực tiếp với Nhà cung cấp.",
+                          [
+                            { text: "Để sau", style: "cancel" },
+                            {
+                              text: "Đăng nhập",
+                              onPress: () => navigation.navigate("Auth", { initialMode: "login" }),
+                            },
+                          ],
+                        );
+                        return;
+                      }
+                      navigation.navigate("ChatConversation", {
+                        provider: service.provider,
+                        service: {
+                          id: service.id,
+                          name: displayName,
+                          base_price: effectivePrice,
+                          type: service.type,
+                        },
+                      });
+                    }}
+                    style={({ pressed }) => [styles.providerChatBtn, pressed && { opacity: 0.8 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Nhắn tin với ${service.provider.business_name}`}
+                  >
+                    <MessageCircle size={15} color="#FFFFFF" />
+                    <AppText style={styles.providerChatBtnText}>Nhắn tin</AppText>
+                  </Pressable>
+                </View>
               </View>
             ) : null}
           </View>
@@ -789,6 +822,26 @@ const styles = StyleSheet.create({
     backgroundColor: "#E0F2FE",
     alignItems: "center",
     justifyContent: "center",
+  },
+  providerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  providerChatBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: radius.full,
+    backgroundColor: colors.brandPrimary,
+    minHeight: 38,
+  },
+  providerChatBtnText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
   escrowPolicyCard: {
     flexDirection: "row",

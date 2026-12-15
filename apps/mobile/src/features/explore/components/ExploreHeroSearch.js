@@ -92,12 +92,15 @@ function StepperRow({ label, sublabel, value, min = 0, max = 12, onChange }) {
   );
 }
 
-export function ExploreStickyHeader({ activeCategory, onSelectCategory }) {
+export function ExploreStickyHeader({
+  activeCategory,
+  onSelectCategory,
+  onPressNotifications,
+  onPressMessages,
+  unreadNotifications = 0,
+  unreadMessages = 0,
+}) {
   const insets = useSafeAreaInsets();
-
-  const showFeatureSoon = (title) => {
-    Alert.alert(title, "Tính năng đang được hoàn thiện và sẽ sớm ra mắt trên phiên bản tiếp theo.");
-  };
 
   return (
     <View style={styles.stickyHeaderWrapper}>
@@ -121,21 +124,34 @@ export function ExploreStickyHeader({ activeCategory, onSelectCategory }) {
           </AppText>
           <View style={styles.headerActions}>
             <Pressable
-              onPress={() => showFeatureSoon("Thông báo")}
+              onPress={() => onPressNotifications?.()}
               style={styles.iconGlassBtn}
               accessibilityRole="button"
-              accessibilityLabel="Thông báo"
+              accessibilityLabel="Thông báo hệ thống"
             >
               <Bell size={20} color="#FFFFFF" />
-              <View style={styles.notifDot} />
+              {unreadNotifications > 0 ? (
+                <View style={styles.headerCountBadge}>
+                  <AppText style={styles.headerCountText}>
+                    {unreadNotifications > 9 ? "9+" : unreadNotifications}
+                  </AppText>
+                </View>
+              ) : null}
             </Pressable>
             <Pressable
-              onPress={() => showFeatureSoon("Tin nhắn")}
+              onPress={() => onPressMessages?.()}
               style={styles.iconGlassBtn}
               accessibilityRole="button"
-              accessibilityLabel="Tin nhắn"
+              accessibilityLabel="Tin nhắn với Nhà cung cấp"
             >
               <MessageCircle size={20} color="#FFFFFF" />
+              {unreadMessages > 0 ? (
+                <View style={styles.headerCountBadge}>
+                  <AppText style={styles.headerCountText}>
+                    {unreadMessages > 9 ? "9+" : unreadMessages}
+                  </AppText>
+                </View>
+              ) : null}
             </Pressable>
           </View>
         </View>
@@ -686,6 +702,26 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     position: "relative",
+  },
+  headerCountBadge: {
+    position: "absolute",
+    top: 4,
+    right: 4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: "#F97316",
+    borderWidth: 1.5,
+    borderColor: "#0369A1",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerCountText: {
+    fontSize: 9.5,
+    fontWeight: "800",
+    color: "#FFFFFF",
+    lineHeight: 11,
   },
   notifDot: {
     position: "absolute",

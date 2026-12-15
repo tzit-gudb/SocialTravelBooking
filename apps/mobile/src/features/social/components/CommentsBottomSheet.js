@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
-import { ShieldAlert, Send, X } from "lucide-react-native";
+import { Flag, ShieldAlert, Send, X } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import { echo } from "../../../lib/echo";
 import { spacing } from "../../../theme/tokens";
@@ -17,7 +17,15 @@ import { SocialCommentsSkeleton } from "./SocialSkeletons";
  *   + Nếu hợp lệ -> chuyển sang hiển thị chính thức liền mạch
  *   + Nếu vi phạm tiêu chuẩn cộng đồng -> ẩn bình luận và hiện thông báo lịch sự
  */
-export default function CommentsBottomSheet({ visible, post, myProfile, onClose, onCommentAdded }) {
+export default function CommentsBottomSheet({
+  visible,
+  post,
+  myProfile,
+  onClose,
+  onCommentAdded,
+  onPressAuthor,
+  onReportComment,
+}) {
   const [comments, setComments] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [text, setText] = useState("");
@@ -167,18 +175,37 @@ export default function CommentsBottomSheet({ visible, post, myProfile, onClose,
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => {
             const isPosting = item._optimisticStatus === "posting";
+            const isOwnComment =
+              isPosting ||
+              (myProfile?.user_id && Number(item.author?.id) === Number(myProfile.user_id));
             return (
               <View style={[styles.commentRow, isPosting && styles.commentRowPosting]}>
-                <SocialAvatar
-                  uri={item.author?.avatar_url}
-                  name={item.author?.display_name}
-                  size={36}
-                />
+                <Pressable
+                  disabled={isPosting || !item.author?.id}
+                  onPress={() => {
+                    onClose?.();
+                    onPressAuthor?.(item.author?.id);
+                  }}
+                >
+                  <SocialAvatar
+                    uri={item.author?.avatar_url}
+                    name={item.author?.display_name}
+                    size={36}
+                  />
+                </Pressable>
                 <View style={styles.commentBody}>
                   <View style={styles.commentMeta}>
-                    <AppText style={styles.commentAuthor}>
-                      {item.author?.display_name || "Du khách"}
-                    </AppText>
+                    <Pressable
+                      disabled={isPosting || !item.author?.id}
+                      onPress={() => {
+                        onClose?.();
+                        onPressAuthor?.(item.author?.id);
+                      }}
+                    >
+                      <AppText style={styles.commentAuthor}>
+                        {item.author?.display_name || "Du khách"}
+                      </AppText>
+                    </Pressable>
                     <AppText style={styles.commentHandle}>
                       @{item.author?.username || "traveler"}
                     </AppText>
@@ -192,6 +219,20 @@ export default function CommentsBottomSheet({ visible, post, myProfile, onClose,
                         · {formatRelativeTime(item.created_at)}
                       </AppText>
                     )}
+
+                    {!isOwnComment && onReportComment ? (
+                      <Pressable
+                        onPress={() => onReportComment(item)}
+                        hitSlop={8}
+                        style={({ pressed }) => [
+                          { marginLeft: "auto", padding: 2 },
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityLabel="Báo cáo bình luận"
+                      >
+                        <Flag size={13.5} color="#94A3B8" />
+                      </Pressable>
+                    ) : null}
                   </View>
                   <AppText style={styles.commentText}>{item.content}</AppText>
                 </View>

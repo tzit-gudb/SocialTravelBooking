@@ -27,6 +27,9 @@ export default function SocialSearchTab({
   onDeletePost,
   onPressService,
   onFollowChanged,
+  onPressAuthor,
+  onReportPost,
+  onCloneItinerary,
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [result, setResult] = useState({ profiles: [], posts: [], trending_tags: [] });
@@ -169,23 +172,28 @@ export default function SocialSearchTab({
             ) : (
               result.profiles.map((p) => (
                 <View key={String(p.user_id)} style={styles.profileRow}>
-                  <SocialAvatar uri={p.avatar_url} name={p.display_name} size={44} />
-                  <View style={styles.profileInfo}>
-                    <View style={styles.nameRow}>
-                      <AppText style={styles.profileName} numberOfLines={1}>
-                        {p.display_name}
+                  <Pressable
+                    onPress={() => onPressAuthor?.(p.user_id)}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}
+                  >
+                    <SocialAvatar uri={p.avatar_url} name={p.display_name} size={44} />
+                    <View style={styles.profileInfo}>
+                      <View style={styles.nameRow}>
+                        <AppText style={styles.profileName} numberOfLines={1}>
+                          {p.display_name}
+                        </AppText>
+                        {p.is_verified ? <BadgeCheck size={14} color="#0284C7" /> : null}
+                      </View>
+                      <AppText style={styles.profileHandle} numberOfLines={1}>
+                        @{p.username} · {p.followers_count} người theo dõi
                       </AppText>
-                      {p.is_verified ? <BadgeCheck size={14} color="#0284C7" /> : null}
+                      {p.bio ? (
+                        <AppText style={styles.profileBio} numberOfLines={1}>
+                          {p.bio}
+                        </AppText>
+                      ) : null}
                     </View>
-                    <AppText style={styles.profileHandle} numberOfLines={1}>
-                      @{p.username} · {p.followers_count} người theo dõi
-                    </AppText>
-                    {p.bio ? (
-                      <AppText style={styles.profileBio} numberOfLines={1}>
-                        {p.bio}
-                      </AppText>
-                    ) : null}
-                  </View>
+                  </Pressable>
 
                   <Pressable
                     onPress={() => handleFollowToggle(p.user_id)}
@@ -224,6 +232,9 @@ export default function SocialSearchTab({
                   onDeletePost={onDeletePost}
                   onPressTag={(tag) => setQuery(tag)}
                   onPressService={onPressService}
+                  onPressAuthor={onPressAuthor}
+                  onReportPost={onReportPost}
+                  onCloneItinerary={onCloneItinerary}
                 />
               ))
             )}

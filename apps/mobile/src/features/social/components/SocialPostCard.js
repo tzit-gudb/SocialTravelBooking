@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Compass,
   Copy,
+  Flag,
   Flame,
   Heart,
   Lock,
@@ -42,6 +43,8 @@ function SocialPostCard({
   onPressService,
   onCloneItinerary,
   onDismissOptimistic,
+  onPressAuthor,
+  onReportPost,
 }) {
   const [expandItinerary, setExpandItinerary] = useState(false);
   const [isCloningItin, setIsCloningItin] = useState(false);
@@ -122,7 +125,13 @@ function SocialPostCard({
       <View style={styles.rowWrap}>
         {/* Cột trái: Avatar + đường nối dọc phong cách Threads */}
         <View style={styles.leftRail}>
-          <SocialAvatar uri={post?.author?.avatar_url} name={authorName} size={40} />
+          <Pressable
+            disabled={isOptimistic || !post?.author?.id}
+            onPress={() => onPressAuthor?.(post?.author?.id)}
+            accessibilityLabel={`Xem trang cá nhân ${authorName}`}
+          >
+            <SocialAvatar uri={post?.author?.avatar_url} name={authorName} size={40} />
+          </Pressable>
           <View style={styles.threadLine} />
         </View>
 
@@ -130,7 +139,11 @@ function SocialPostCard({
         <View style={[styles.body, isPosting && styles.bodyDimmed]}>
           {/* Header thông tin tác giả */}
           <View style={styles.headerRow}>
-            <View style={styles.authorBlock}>
+            <Pressable
+              style={styles.authorBlock}
+              disabled={isOptimistic || !post?.author?.id}
+              onPress={() => onPressAuthor?.(post?.author?.id)}
+            >
               <View style={styles.nameLine}>
                 <AppText style={styles.displayName} numberOfLines={1}>
                   {authorName}
@@ -148,7 +161,7 @@ function SocialPostCard({
               <AppText style={styles.handleText} numberOfLines={1}>
                 @{authorHandle}
               </AppText>
-            </View>
+            </Pressable>
 
             {isOptimistic ? null : post?.is_owner ? (
               <Pressable
@@ -379,6 +392,21 @@ function SocialPostCard({
               >
                 <Send size={18} strokeWidth={1.9} color="#1E293B" />
               </Pressable>
+
+              {!post?.is_owner && onReportPost ? (
+                <Pressable
+                  onPress={() => onReportPost(post)}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.actionItem,
+                    { marginLeft: "auto" },
+                    pressed && styles.iconPressed,
+                  ]}
+                  accessibilityLabel="Báo cáo bài viết vi phạm"
+                >
+                  <Flag size={17} strokeWidth={1.9} color="#94A3B8" />
+                </Pressable>
+              ) : null}
             </View>
           ) : null}
         </View>

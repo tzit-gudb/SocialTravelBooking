@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  View,
+} from "react-native";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Bell, Heart, MessageCircle, UserPlus } from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
@@ -27,7 +34,7 @@ function getBadgeMeta(type) {
  * Tab Hoạt động (Footer #4): Danh sách thông báo tương tác cộng đồng.
  * Sử dụng TanStack useInfiniteQuery (Cursor Pagination) + Optimistic UI khi đánh dấu đã đọc.
  */
-export default function SocialActivityTab({ onUnreadCountChange }) {
+export default function SocialActivityTab({ onUnreadCountChange, onPressAuthor }) {
   const queryClient = useQueryClient();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const markedOnceRef = useRef(false);
@@ -115,34 +122,40 @@ export default function SocialActivityTab({ onUnreadCountChange }) {
     }
   }, [activityQuery]);
 
-  const renderItem = useCallback(({ item }) => {
-    const { bg, Icon } = getBadgeMeta(item.type);
-    return (
-      <View style={[styles.row, !item.is_read && styles.rowUnread]}>
-        <View style={styles.avatarWrap}>
-          <SocialAvatar uri={item.actor?.avatar_url} name={item.actor?.display_name} size={44} />
-          <View style={[styles.typeBadge, { backgroundColor: bg }]}>
-            <Icon size={11} color="#FFFFFF" />
+  const renderItem = useCallback(
+    ({ item }) => {
+      const { bg, Icon } = getBadgeMeta(item.type);
+      return (
+        <Pressable
+          onPress={() => item.actor?.id && onPressAuthor?.(item.actor.id)}
+          style={[styles.row, !item.is_read && styles.rowUnread]}
+        >
+          <View style={styles.avatarWrap}>
+            <SocialAvatar uri={item.actor?.avatar_url} name={item.actor?.display_name} size={44} />
+            <View style={[styles.typeBadge, { backgroundColor: bg }]}>
+              <Icon size={11} color="#FFFFFF" />
+            </View>
           </View>
-        </View>
 
-        <View style={styles.body}>
-          <AppText style={styles.mainText}>
-            <AppText style={styles.actorName}>{item.actor?.display_name || "Du khách"}</AppText>{" "}
-            {item.action_text}
-          </AppText>
-          {item.preview ? (
-            <AppText style={styles.previewText} numberOfLines={2}>
-              “{item.preview}”
+          <View style={styles.body}>
+            <AppText style={styles.mainText}>
+              <AppText style={styles.actorName}>{item.actor?.display_name || "Du khách"}</AppText>{" "}
+              {item.action_text}
             </AppText>
-          ) : null}
-          <AppText style={styles.timeText}>
-            @{item.actor?.username || "traveler"} · {formatRelativeTime(item.created_at)}
-          </AppText>
-        </View>
-      </View>
-    );
-  }, []);
+            {item.preview ? (
+              <AppText style={styles.previewText} numberOfLines={2}>
+                “{item.preview}”
+              </AppText>
+            ) : null}
+            <AppText style={styles.timeText}>
+              @{item.actor?.username || "traveler"} · {formatRelativeTime(item.created_at)}
+            </AppText>
+          </View>
+        </Pressable>
+      );
+    },
+    [onPressAuthor],
+  );
 
   if (activityQuery.isPending) {
     return (

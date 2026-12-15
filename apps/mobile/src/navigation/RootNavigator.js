@@ -15,6 +15,10 @@ import SepayPaymentScreen from "../features/booking/screens/SepayPaymentScreen";
 import PaymentSuccessScreen from "../features/booking/screens/PaymentSuccessScreen";
 import ProfileScreen from "../features/tourist/screens/ProfileScreen";
 import SocialAppScreen from "../features/social/screens/SocialAppScreen";
+import SocialUserProfileScreen from "../features/social/screens/SocialUserProfileScreen";
+import SystemNotificationsScreen from "../features/notifications/screens/SystemNotificationsScreen";
+import ChatListScreen from "../features/chat/screens/ChatListScreen";
+import ChatConversationScreen from "../features/chat/screens/ChatConversationScreen";
 import TripPlannerHubScreen from "../features/trip-planner/screens/TripPlannerHubScreen";
 import CreateTripFormScreen from "../features/trip-planner/screens/CreateTripFormScreen";
 import AiTripSetupScreen from "../features/trip-planner/screens/AiTripSetupScreen";
@@ -93,6 +97,22 @@ export default function RootNavigator() {
         name="SocialApp"
         component={SocialAppScreen}
         options={{ headerShown: false, animation: "slide_from_right" }}
+      />
+      <Stack.Screen
+        name="SocialUserProfile"
+        component={SocialUserProfileScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="SystemNotifications"
+        component={SystemNotificationsScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen name="ChatList" component={ChatListScreen} options={{ headerShown: false }} />
+      <Stack.Screen
+        name="ChatConversation"
+        component={ChatConversationScreen}
+        options={{ headerShown: false }}
       />
       <Stack.Screen
         name="AiTripPlanner"
