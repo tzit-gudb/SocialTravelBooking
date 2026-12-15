@@ -2,7 +2,19 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import * as maplibreglNamespace from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Crosshair } from "lucide-react-native";
+import {
+  BedDouble,
+  Camera,
+  Coffee,
+  Crosshair,
+  Info,
+  ShoppingBag,
+  Sparkles,
+  Star,
+  Trees,
+  Utensils,
+  X,
+} from "lucide-react-native";
 import AppText from "../../../components/common/AppText";
 import { colors, radius, spacing } from "../../../theme/tokens";
 import {
@@ -11,6 +23,23 @@ import {
   getDayColor,
   POPULAR_PROVINCE_CENTERS,
 } from "../models/tripPlannerModel";
+import { registerMapCategoryIcons, resolvePoiIconId } from "./mapCategoryIcons.web";
+
+const LEGEND_ITEMS = [
+  { key: "stb_service", label: "Đặt ngay STB", Icon: Star, color: CATEGORY_COLORS.stb_service },
+  { key: "attraction", label: "Điểm đến", Icon: Camera, color: CATEGORY_COLORS.attraction },
+  { key: "nature", label: "Thiên nhiên", Icon: Trees, color: CATEGORY_COLORS.nature },
+  { key: "food", label: "Ăn uống", Icon: Utensils, color: CATEGORY_COLORS.food },
+  { key: "cafe", label: "Cà phê", Icon: Coffee, color: CATEGORY_COLORS.cafe },
+  { key: "entertainment", label: "Vui chơi", Icon: Sparkles, color: CATEGORY_COLORS.entertainment },
+  { key: "stay", label: "Lưu trú", Icon: BedDouble, color: CATEGORY_COLORS.stay },
+  {
+    key: "shopping_nightlife",
+    label: "Khác / Chợ",
+    Icon: ShoppingBag,
+    color: CATEGORY_COLORS.shopping_nightlife,
+  },
+];
 
 const maplibregl = maplibreglNamespace?.Map
   ? maplibreglNamespace
@@ -84,6 +113,7 @@ export default function TripMapCanvas({
   const lastFittedSignatureRef = useRef("");
   const lastFlownProvinceRef = useRef(provinceSlug);
   const [mapError, setMapError] = useState(null);
+  const [legendOpen, setLegendOpen] = useState(false);
 
   pinModeRef.current = pinModeActive;
   onPickRef.current = onMapPickCoord;
@@ -92,6 +122,7 @@ export default function TripMapCanvas({
   onFeatureRef.current = onClickMapFeature;
 
   const ensureExploreLayers = (map) => {
+    registerMapCategoryIcons(map);
     const fc = latestExploreFcRef.current;
     const existing = map.getSource("stb-explore-pois");
     if (existing) {
@@ -138,18 +169,18 @@ export default function TripMapCanvas({
       },
     });
 
-    // 3. Điểm POI riêng lẻ tương tác trực tiếp (tất cả dữ liệu trong vùng bản đồ)
+    // 3. Điểm POI riêng lẻ với icon phân loại trực quan (Retina 2x GPU WebGL)
     map.addLayer({
-      id: "stb-explore-pois-circle",
-      type: "circle",
+      id: "stb-explore-pois-icon",
+      type: "symbol",
       source: "stb-explore-pois",
       filter: ["!", ["has", "point_count"]],
-      paint: {
-        "circle-radius": ["case", ["==", ["get", "isStb"], 1], 8.5, 6.2],
-        "circle-color": ["get", "color"],
-        "circle-stroke-width": ["case", ["==", ["get", "isStb"], 1], 2.5, 1.8],
-        "circle-stroke-color": "#FFFFFF",
-        "circle-opacity": 0.95,
+      layout: {
+        "icon-image": ["get", "iconId"],
+        "icon-size": ["interpolate", ["linear"], ["zoom"], 10, 0.68, 13, 0.88, 15.5, 1.05],
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true,
+        "symbol-sort-key": ["case", ["==", ["get", "isStb"], 1], 0, 1],
       },
     });
 
@@ -159,12 +190,12 @@ export default function TripMapCanvas({
       type: "symbol",
       source: "stb-explore-pois",
       filter: ["!", ["has", "point_count"]],
-      minzoom: 12.2,
+      minzoom: 12.6,
       layout: {
         "text-field": ["get", "name"],
         "text-font": ["Noto Sans Regular"],
         "text-size": 11,
-        "text-offset": [0, 1.25],
+        "text-offset": [0, 1.65],
         "text-anchor": "top",
         "text-max-width": 12,
         "text-allow-overlap": false,
@@ -184,8 +215,8 @@ export default function TripMapCanvas({
     };
     map.on("mouseenter", "stb-explore-clusters", setPointer);
     map.on("mouseleave", "stb-explore-clusters", clearPointer);
-    map.on("mouseenter", "stb-explore-pois-circle", setPointer);
-    map.on("mouseleave", "stb-explore-pois-circle", clearPointer);
+    map.on("mouseenter", "stb-explore-pois-icon", setPointer);
+    map.on("mouseleave", "stb-explore-pois-icon", clearPointer);
     map.on("mouseenter", "stb-explore-pois-label", setPointer);
     map.on("mouseleave", "stb-explore-pois-label", clearPointer);
   };
@@ -289,10 +320,10 @@ export default function TripMapCanvas({
         }
       }
 
-      // 3. Chạm trực tiếp vào chấm hoặc tên POI trong tập dữ liệu `vietnam_pois`
-      if (map.getLayer("stb-explore-pois-circle")) {
+      // 3. Chạm trực tiếp vào icon hoặc tên POI trong tập dữ liệu `vietnam_pois`
+      if (map.getLayer("stb-explore-pois-icon")) {
         const hitPois = map.queryRenderedFeatures(ev.point, {
-          layers: ["stb-explore-pois-circle", "stb-explore-pois-label"],
+          layers: ["stb-explore-pois-icon", "stb-explore-pois-label"],
         });
         if (hitPois.length > 0) {
           const extId = hitPois[0].properties?.poiKey;
@@ -382,6 +413,7 @@ export default function TripMapCanvas({
         properties: {
           poiKey: key,
           name: p.name || "",
+          iconId: resolvePoiIconId(p),
           color: p.service_id
             ? colors.secondaryWarm
             : CATEGORY_COLORS[p.poi_category] || colors.brandPrimary,
@@ -585,21 +617,60 @@ export default function TripMapCanvas({
       ) : null}
 
       <View style={styles.bottomLeftControls}>
-        {onTogglePinMode ? (
+        {legendOpen ? (
+          <View style={styles.legendCard}>
+            <View style={styles.legendHeader}>
+              <AppText style={styles.legendTitle}>Biểu tượng địa điểm</AppText>
+              <Pressable onPress={() => setLegendOpen(false)} hitSlop={8}>
+                <X size={14} color={colors.inkSubtle} />
+              </Pressable>
+            </View>
+            <View style={styles.legendGrid}>
+              {LEGEND_ITEMS.map(({ key, label, Icon, color }) => (
+                <View key={key} style={styles.legendItem}>
+                  <View style={[styles.legendIconCircle, { backgroundColor: color }]}>
+                    <Icon size={11} color="#FFFFFF" />
+                  </View>
+                  <AppText style={styles.legendLabel} numberOfLines={1}>
+                    {label}
+                  </AppText>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        <View style={styles.controlBtnRow}>
+          {onTogglePinMode ? (
+            <Pressable
+              onPress={onTogglePinMode}
+              style={({ pressed }) => [
+                styles.pinBtn,
+                pinModeActive && styles.pinBtnActive,
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Crosshair size={15} color={pinModeActive ? "#FFFFFF" : colors.inkPrimary} />
+              <AppText style={[styles.pinBtnText, pinModeActive && { color: "#FFFFFF" }]}>
+                {pinModeActive ? "Đang chọn tọa độ" : "Ghim tự do"}
+              </AppText>
+            </Pressable>
+          ) : null}
+
           <Pressable
-            onPress={onTogglePinMode}
+            onPress={() => setLegendOpen((v) => !v)}
             style={({ pressed }) => [
               styles.pinBtn,
-              pinModeActive && styles.pinBtnActive,
+              legendOpen && styles.pinBtnActive,
               pressed && { opacity: 0.85 },
             ]}
           >
-            <Crosshair size={15} color={pinModeActive ? "#FFFFFF" : colors.inkPrimary} />
-            <AppText style={[styles.pinBtnText, pinModeActive && { color: "#FFFFFF" }]}>
-              {pinModeActive ? "Đang chọn tọa độ" : "Ghim tự do"}
+            <Info size={14} color={legendOpen ? "#FFFFFF" : colors.brandPrimary} />
+            <AppText style={[styles.pinBtnText, legendOpen && { color: "#FFFFFF" }]}>
+              Chú giải
             </AppText>
           </Pressable>
-        ) : null}
+        </View>
 
         <View style={styles.attributionChip}>
           <AppText style={styles.attributionText} numberOfLines={1}>
@@ -642,7 +713,53 @@ const styles = StyleSheet.create({
     bottom: spacing.md,
     gap: 6,
     alignItems: "flex-start",
+    zIndex: 9,
   },
+  controlBtnRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  legendCard: {
+    backgroundColor: "rgba(255, 255, 255, 0.97)",
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    padding: 10,
+    width: 244,
+    gap: 8,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  legendHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  legendTitle: { fontSize: 12, fontWeight: "700", color: colors.inkPrimary },
+  legendGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    rowGap: 6,
+    columnGap: 6,
+  },
+  legendItem: {
+    width: "48%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  legendIconCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  legendLabel: { fontSize: 11, fontWeight: "600", color: colors.inkBody, flexShrink: 1 },
   pinBtn: {
     flexDirection: "row",
     alignItems: "center",
