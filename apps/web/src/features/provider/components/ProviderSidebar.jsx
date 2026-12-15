@@ -8,6 +8,7 @@ import {
   QrCode,
   Wallet,
   MessageSquare,
+  MessageCircle,
   LogOut,
   Menu,
   X,
@@ -72,6 +73,14 @@ const PROVIDER_NAV_LINKS = [
     icon: MessageSquare,
     badgeKey: "unreplied_reviews",
     badgeTone: "amber",
+  },
+  {
+    id: "messages",
+    label: "Tin nhắn khách hàng",
+    path: "/provider/messages",
+    icon: MessageCircle,
+    badgeKey: "unread_messages",
+    badgeTone: "orange",
   },
   {
     id: "profile",

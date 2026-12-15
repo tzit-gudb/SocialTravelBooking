@@ -1,5 +1,5 @@
 import React from "react";
-import { Bot, Search } from "lucide-react";
+import { Bot, Flag, Search } from "lucide-react";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 
@@ -34,7 +34,7 @@ const AI_LABEL_STYLES = {
 };
 
 /**
- * Bảng kiểm duyệt Nội dung & Báo cáo Cộng đồng — đồng bộ chuẩn UI Admin.
+ * Bảng kiểm duyệt Nội dung & Báo cáo Cộng đồng — hỗ trợ lọc nguồn AI vs Người dùng.
  */
 export default function AdminReportsTable({
   reports = [],
@@ -43,9 +43,11 @@ export default function AdminReportsTable({
   onStatusFilterChange,
   typeFilter = "all",
   onTypeFilterChange,
+  sourceFilter = "all",
+  onSourceFilterChange,
   searchQuery = "",
   onSearchChange,
-  counts = { all: 0, pending: 0, resolved_hidden: 0, dismissed: 0 },
+  counts = { all: 0, pending: 0, resolved_hidden: 0, dismissed: 0, pending_ai: 0, pending_user: 0 },
   onViewDetail,
 }) {
   const pendingCount = counts?.pending || 0;
@@ -53,8 +55,8 @@ export default function AdminReportsTable({
   return (
     <div className="bg-surface-elevated border border-border-subtle rounded-xl shadow-xs overflow-hidden">
       {/* Thanh công cụ */}
-      <div className="p-4 sm:p-5 border-b border-border-subtle flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+      <div className="p-4 sm:p-5 border-b border-border-subtle flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 xl:pb-0">
           {STATUS_TABS.map((tab) => {
             const isActive = statusFilter === tab.id;
             const tabCount = counts?.[tab.id];
@@ -93,8 +95,8 @@ export default function AdminReportsTable({
           })}
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
-          <div className="relative w-full sm:w-64">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full xl:w-auto">
+          <div className="relative w-full sm:w-56">
             <input
               type="text"
               value={searchQuery}
@@ -104,6 +106,21 @@ export default function AdminReportsTable({
             />
             <Search className="w-4 h-4 text-ink-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
+
+          <select
+            value={sourceFilter}
+            onChange={(e) => onSourceFilterChange?.(e.target.value)}
+            aria-label="Lọc theo nguồn báo cáo"
+            className="px-3 py-1.5 rounded-lg border border-border-subtle bg-surface-base text-xs sm:text-sm text-ink-primary outline-hidden focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-colors cursor-pointer"
+          >
+            <option value="all">Tất cả nguồn</option>
+            <option value="ai_moderation">
+              AI phát hiện{counts?.pending_ai > 0 ? ` (${counts.pending_ai})` : ""}
+            </option>
+            <option value="user">
+              Người dùng báo cáo{counts?.pending_user > 0 ? ` (${counts.pending_user})` : ""}
+            </option>
+          </select>
 
           <select
             value={typeFilter}
@@ -121,12 +138,12 @@ export default function AdminReportsTable({
 
       {/* Bảng dữ liệu */}
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse min-w-[840px]">
+        <table className="w-full text-left border-collapse min-w-[860px]">
           <thead>
             <tr className="bg-slate-50/80 border-b border-border-subtle text-[11px] font-bold uppercase tracking-wider text-ink-subtle">
               <th className="py-3 px-4 sm:px-6">Nội dung bị báo cáo</th>
               <th className="py-3 px-4">Loại</th>
-              <th className="py-3 px-4">Lý do báo cáo</th>
+              <th className="py-3 px-4">Nguồn & Lý do</th>
               <th className="py-3 px-4">Người báo cáo</th>
               <th className="py-3 px-4">Trạng thái</th>
               <th className="py-3 px-4 sm:px-6 text-right">Thao tác</th>
@@ -175,6 +192,8 @@ export default function AdminReportsTable({
               reports.map((report) => {
                 const statusMeta = STATUS_BADGE[report.status] || STATUS_BADGE.pending;
                 const typeLabel = TYPE_LABELS[report.reportable_type] || report.reportable_type;
+                const isAi = report.source === "ai_moderation";
+                const isAiAutoHidden = isAi && Boolean(report.target?.is_hidden);
 
                 return (
                   <tr key={report.id} className="hover:bg-slate-50/70 transition-colors">
@@ -184,6 +203,11 @@ export default function AdminReportsTable({
                       </span>
                       <span className="text-xs text-ink-subtle block mt-0.5">
                         Tác giả: {report.target?.author?.name || "--"}
+                        {report.target?.is_hidden && report.status === "pending" && (
+                          <span className="ml-1.5 text-[11px] font-semibold text-rose-600">
+                            · Đang tạm ẩn
+                          </span>
+                        )}
                       </span>
                     </td>
 
@@ -195,7 +219,7 @@ export default function AdminReportsTable({
 
                     <td className="py-4 px-4">
                       <div className="space-y-1 max-w-xs">
-                        {report.source === "ai_moderation" && (
+                        {isAi ? (
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
                               AI_LABEL_STYLES[report.ai_label] ||
@@ -203,11 +227,15 @@ export default function AdminReportsTable({
                             }`}
                           >
                             <Bot className="w-3 h-3" />
-                            AI Phát hiện
-                            {report.ai_label ? ` · ${report.ai_label}` : ""}
+                            {isAiAutoHidden ? "AI tự động tạm ẩn" : "AI cảnh báo"}
                             {typeof report.ai_toxic_prob === "number"
                               ? ` (${Math.round(report.ai_toxic_prob * 100)}%)`
                               : ""}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border bg-sky-50 text-sky-700 border-sky-200">
+                            <Flag className="w-3 h-3" />
+                            Người dùng báo cáo
                           </span>
                         )}
                         <span className="text-xs text-ink-body line-clamp-2 block">
@@ -222,8 +250,8 @@ export default function AdminReportsTable({
                       </span>
                       {report.reporter?.email ? (
                         <span className="text-xs text-ink-subtle">{report.reporter.email}</span>
-                      ) : report.source === "ai_moderation" ? (
-                        <span className="text-xs text-indigo-600 font-medium">ViSoBERT 5A</span>
+                      ) : isAi ? (
+                        <span className="text-xs text-indigo-600 font-medium">Hệ thống AI</span>
                       ) : null}
                     </td>
 
@@ -257,7 +285,7 @@ export default function AdminReportsTable({
           <span>
             Hiển thị <strong>{reports.length}</strong> báo cáo vi phạm
           </span>
-          <span>Nội dung bị ẩn sẽ tự động ngừng hiển thị trên bảng tin</span>
+          <span>Bỏ qua báo cáo AI tạm ẩn sẽ tự động khôi phục hiển thị cho tác giả</span>
         </div>
       )}
     </div>

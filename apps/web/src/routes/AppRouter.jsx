@@ -40,6 +40,7 @@ const ProviderQrCheckinPage = lazy(
 );
 const ProviderWalletPage = lazy(() => import("../features/provider/pages/ProviderWalletPage"));
 const ProviderReviewsPage = lazy(() => import("../features/provider/pages/ProviderReviewsPage"));
+const ProviderMessagesPage = lazy(() => import("../features/provider/pages/ProviderMessagesPage"));
 const ProviderProfilePage = lazy(() => import("../features/provider/pages/ProviderProfilePage"));
 const ServiceManagementPage = lazy(
   () => import("../features/provider/pages/ServiceManagementPage"),
@@ -224,6 +225,7 @@ export default function AppRouter() {
             <Route path="qr-checkin" element={<ProviderQrCheckinPage />} />
             <Route path="wallet" element={<ProviderWalletPage />} />
             <Route path="reviews" element={<ProviderReviewsPage />} />
+            <Route path="messages" element={<ProviderMessagesPage />} />
             <Route path="*" element={<Navigate to="/provider/dashboard" replace />} />
           </Route>
         </Route>

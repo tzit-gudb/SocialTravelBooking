@@ -25,6 +25,7 @@ export default function AdminReportsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get("status") || "pending";
   const typeFilter = searchParams.get("type") || "all";
+  const sourceFilter = searchParams.get("source") || "all";
   const [searchInput, setSearchInput, searchQuery] = useDebouncedUrlSearch(
     searchParams,
     setSearchParams,
@@ -49,7 +50,11 @@ export default function AdminReportsPage() {
   }, []);
 
   const updateParam = (key, value) => {
-    if ((key === "status" && value === statusFilter) || (key === "type" && value === typeFilter)) {
+    if (
+      (key === "status" && value === statusFilter) ||
+      (key === "type" && value === typeFilter) ||
+      (key === "source" && value === sourceFilter)
+    ) {
       return;
     }
     setSearchParams((prev) => {
@@ -62,6 +67,7 @@ export default function AdminReportsPage() {
   const activeQueryKey = queryKeys.adminReports({
     status: statusFilter,
     type: typeFilter,
+    source: sourceFilter,
     q: searchQuery,
   });
 
@@ -76,6 +82,7 @@ export default function AdminReportsPage() {
       adminReportApi.listReports({
         status: statusFilter,
         type: typeFilter,
+        source: sourceFilter,
         q: searchQuery,
       }),
     placeholderData: keepPreviousData,
@@ -106,7 +113,7 @@ export default function AdminReportsPage() {
 
       const updated = res?.data;
       const nextStatus =
-        updated?.status || (variables.action === "hide" ? "resolved_hidden" : "dismissed");
+        updated?.status || (variables.action === "dismiss" ? "dismissed" : "resolved_hidden");
       const matchesFilter = statusFilter === "all" || statusFilter === nextStatus;
 
       queryClient.setQueryData(activeQueryKey, (prev) => {
@@ -207,6 +214,8 @@ export default function AdminReportsPage() {
             onStatusFilterChange={(val) => updateParam("status", val || "pending")}
             typeFilter={typeFilter}
             onTypeFilterChange={(val) => updateParam("type", val || "all")}
+            sourceFilter={sourceFilter}
+            onSourceFilterChange={(val) => updateParam("source", val || "all")}
             searchQuery={searchInput}
             onSearchChange={setSearchInput}
             counts={counts}

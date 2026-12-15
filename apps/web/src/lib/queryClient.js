@@ -52,6 +52,7 @@ export const queryKeys = {
   providerWalletWithdrawals: (params = {}) => ["provider", "wallet", "withdrawals", params],
   providerBankAccounts: () => ["provider", "bank-accounts"],
   providerReviews: (params = {}) => ["provider", "reviews", params],
+  providerConversations: (q = "") => ["provider", "conversations", q],
   providerProfile: () => ["provider", "profile"],
 };
 

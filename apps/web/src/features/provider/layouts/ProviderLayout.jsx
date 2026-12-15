@@ -192,12 +192,35 @@ function ProviderLayoutShell({ activeTab, onSelectTab, children }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.providerCampaigns() });
     };
 
+    const handleChatMessageSent = (payload) => {
+      if (payload?.provider_unread_total !== undefined && payload?.provider_unread_total !== null) {
+        queryClient.setQueryData(queryKeys.providerBadges(), (prev) => ({
+          ...(prev || {}),
+          unread_messages: Number(payload.provider_unread_total),
+        }));
+      }
+      queryClient.invalidateQueries({ queryKey: ["provider", "conversations"] });
+      if (
+        payload?.message?.sender_role === "tourist" &&
+        !window.location.pathname.startsWith("/provider/messages")
+      ) {
+        pushToast({
+          tone: "info",
+          title: `Tin nhắn mới từ ${payload.message.sender_name || "du khách"}`,
+          message: payload.message.content || "Khách hàng vừa gửi tin nhắn cho bạn.",
+          actionLabel: "Mở hộp thư",
+          href: "/provider/messages",
+        });
+      }
+    };
+
     channel.listen(".service.moderation.updated", handleServiceModeration);
     channel.listen(".booking.updated", handleBookingUpdated);
     channel.listen(".wallet.balance.updated", handleWalletUpdated);
     channel.listen(".withdrawal.updated", handleWithdrawalUpdated);
     channel.listen(".review.updated", handleReviewUpdated);
     channel.listen(".kyc.status.updated", handleKycUpdated);
+    channel.listen(".chat.message.sent", handleChatMessageSent);
     campaignChannel.listen(".campaign.updated", handleCampaignUpdated);
 
     return () => {
@@ -207,6 +230,7 @@ function ProviderLayoutShell({ activeTab, onSelectTab, children }) {
       channel.stopListening(".withdrawal.updated", handleWithdrawalUpdated);
       channel.stopListening(".review.updated", handleReviewUpdated);
       channel.stopListening(".kyc.status.updated", handleKycUpdated);
+      channel.stopListening(".chat.message.sent", handleChatMessageSent);
       campaignChannel.stopListening(".campaign.updated", handleCampaignUpdated);
     };
   }, [providerId, queryClient, refreshUser]);
