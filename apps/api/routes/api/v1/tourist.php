@@ -3,6 +3,8 @@
 use App\Http\Controllers\Api\V1\Public\CatalogController;
 use App\Http\Controllers\Api\V1\Tourist\AiTripPlannerController;
 use App\Http\Controllers\Api\V1\Tourist\TouristBookingController;
+use App\Http\Controllers\Api\V1\Tourist\TouristChatController;
+use App\Http\Controllers\Api\V1\Tourist\TouristNotificationController;
 use App\Http\Controllers\Api\V1\Tourist\TouristPaymentController;
 use App\Http\Controllers\Api\V1\Tourist\TouristProfileController;
 use App\Http\Controllers\Api\V1\Tourist\TouristReviewController;
@@ -39,4 +41,20 @@ Route::prefix('ai')->group(function () {
     Route::get('/sessions', [AiTripPlannerController::class, 'sessions']);
     Route::get('/sessions/{id}', [AiTripPlannerController::class, 'showSession'])->whereNumber('id');
     Route::delete('/sessions/{id}', [AiTripPlannerController::class, 'destroySession'])->whereNumber('id');
+});
+
+// ── System Notifications (Bell) ─────────────────────────────────
+Route::prefix('notifications')->group(function () {
+    Route::get('/', [TouristNotificationController::class, 'index']);
+    Route::get('/unread-count', [TouristNotificationController::class, 'unreadCount']);
+    Route::post('/read-all', [TouristNotificationController::class, 'markAllRead']);
+    Route::post('/{id}/read', [TouristNotificationController::class, 'markRead'])->whereNumber('id');
+});
+
+// ── Direct Messaging with Providers (Realtime Reverb) ───────────
+Route::prefix('conversations')->group(function () {
+    Route::get('/', [TouristChatController::class, 'index']);
+    Route::post('/', [TouristChatController::class, 'open']);
+    Route::get('/{id}/messages', [TouristChatController::class, 'messages'])->whereNumber('id');
+    Route::post('/{id}/messages', [TouristChatController::class, 'send'])->whereNumber('id');
 });

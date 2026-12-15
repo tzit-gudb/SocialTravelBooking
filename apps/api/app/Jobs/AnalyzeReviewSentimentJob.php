@@ -58,16 +58,17 @@ class AnalyzeReviewSentimentJob implements ShouldQueue
                     'reportable_type' => 'review',
                     'reportable_id' => $review->id,
                     'reason' => sprintf(
-                        'AI tự động phát hiện đánh giá có dấu hiệu %s (xác suất độc hại: %.1f%%).',
+                        '%s Đánh giá có dấu hiệu %s (xác suất độc hại: %.1f%%).',
+                        $isAutoHide ? '[AI tự động tạm ẩn]' : '[AI cảnh báo kiểm duyệt]',
                         $label === 'HATE' ? 'ngôn từ thù ghét (HATE)' : 'xúc phạm (OFFENSIVE)',
                         $toxicProb * 100
                     ),
-                    'status' => $isAutoHide ? 'resolved_hidden' : 'pending',
+                    'status' => 'pending',
                     'source' => 'ai_moderation',
                     'ai_label' => $label,
                     'ai_toxic_prob' => round($toxicProb, 3),
-                    'resolved_at' => $isAutoHide ? now() : null,
-                    'resolution_note' => $isAutoHide ? 'Hệ thống AI tự động ẩn do mức độ vi phạm nghiêm trọng.' : null,
+                    'resolved_at' => null,
+                    'resolution_note' => null,
                 ]);
 
                 try {

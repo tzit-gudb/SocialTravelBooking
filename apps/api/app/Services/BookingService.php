@@ -297,6 +297,26 @@ class BookingService
 
         $this->broadcastBookingUpdatedSafely($booking, 'created');
 
+        if ($booking->user_id) {
+            $svcName = $booking->service?->name ?? 'dịch vụ du lịch';
+            $isConfirmed = $booking->status === 'confirmed';
+            app(SystemNotificationService::class)->notify(
+                userId: (int) $booking->user_id,
+                category: 'booking',
+                type: 'booking_created',
+                title: $isConfirmed ? 'Đặt đơn thành công' : 'Đã tạo đơn đặt chỗ (Chờ thanh toán)',
+                body: $isConfirmed
+                    ? "Đơn {$booking->booking_code} cho {$svcName} đã được xác nhận thành công. Chúc bạn có chuyến đi tuyệt vời!"
+                    : "Đơn {$booking->booking_code} cho {$svcName} đang được giữ chỗ trong 10 phút. Vui lòng hoàn tất thanh toán đặt cọc.",
+                data: [
+                    'booking_id' => $booking->id,
+                    'booking_code' => $booking->booking_code,
+                    'service_id' => $booking->service_id,
+                    'status' => $booking->status,
+                ]
+            );
+        }
+
         if ($booking->status === 'confirmed') {
             app(TransactionalMailService::class)->sendBookingConfirmedTicket($booking);
         }
@@ -341,6 +361,21 @@ class BookingService
 
         $this->broadcastBookingUpdatedSafely($cancelled, 'cancelled');
         app(TransactionalMailService::class)->sendBookingCancelled($cancelled, 'user_cancelled');
+
+        if ($cancelled->user_id) {
+            app(SystemNotificationService::class)->notify(
+                userId: (int) $cancelled->user_id,
+                category: 'booking',
+                type: 'booking_cancelled',
+                title: 'Đơn đặt chỗ đã được hủy',
+                body: "Đơn {$cancelled->booking_code} đã được hủy thành công.".($cancelled->cancel_reason ? " Lý do: {$cancelled->cancel_reason}." : ''),
+                data: [
+                    'booking_id' => $cancelled->id,
+                    'booking_code' => $cancelled->booking_code,
+                    'status' => 'cancelled',
+                ]
+            );
+        }
 
         return $cancelled;
     }
@@ -422,6 +457,23 @@ class BookingService
         });
 
         $this->broadcastBookingUpdatedSafely($completed, 'completed');
+
+        if ($completed->user_id) {
+            $svcName = $completed->service?->name ?? 'dịch vụ';
+            app(SystemNotificationService::class)->notify(
+                userId: (int) $completed->user_id,
+                category: 'booking',
+                type: 'booking_completed',
+                title: 'Chuyến đi đã hoàn tất — Hãy để lại đánh giá!',
+                body: "Nhà cung cấp đã xác nhận hoàn tất đơn {$completed->booking_code} ({$svcName}). Chia sẻ trải nghiệm của bạn để giúp cộng đồng nhé!",
+                data: [
+                    'booking_id' => $completed->id,
+                    'booking_code' => $completed->booking_code,
+                    'service_id' => $completed->service_id,
+                    'status' => 'completed',
+                ]
+            );
+        }
 
         return $completed;
     }

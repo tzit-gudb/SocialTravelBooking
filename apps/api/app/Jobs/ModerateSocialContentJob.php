@@ -68,17 +68,18 @@ class ModerateSocialContentJob implements ShouldQueue
             'reportable_type' => $this->targetType,
             'reportable_id' => $model->id,
             'reason' => sprintf(
-                'AI tự động phát hiện %s có dấu hiệu %s (xác suất độc hại: %.1f%%).',
-                $this->targetType === 'comment' ? 'bình luận' : 'bài viết',
+                '%s %s có dấu hiệu %s (xác suất độc hại: %.1f%%).',
+                $isAutoHide ? '[AI tự động tạm ẩn]' : '[AI cảnh báo kiểm duyệt]',
+                $this->targetType === 'comment' ? 'Bình luận' : 'Bài viết',
                 $label === 'HATE' ? 'ngôn từ thù ghét (HATE)' : 'xúc phạm (OFFENSIVE)',
                 $toxicProb * 100
             ),
-            'status' => $isAutoHide ? 'resolved_hidden' : 'pending',
+            'status' => 'pending',
             'source' => 'ai_moderation',
             'ai_label' => $label,
             'ai_toxic_prob' => round($toxicProb, 3),
-            'resolved_at' => $isAutoHide ? now() : null,
-            'resolution_note' => $isAutoHide ? 'Hệ thống AI tự động ẩn do vi phạm tiêu chuẩn cộng đồng.' : null,
+            'resolved_at' => null,
+            'resolution_note' => null,
         ]);
 
         try {

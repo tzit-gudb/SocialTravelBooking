@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Route;
 Route::get('/profile/me', [SocialProfileController::class, 'me']);
 Route::post('/profile', [SocialProfileController::class, 'upsert']);
 Route::get('/users/{userId}', [SocialProfileController::class, 'show'])->whereNumber('userId');
+Route::get('/users/{userId}/posts', [SocialProfileController::class, 'posts'])->whereNumber('userId');
+Route::get('/users/{userId}/itineraries', [SocialProfileController::class, 'itineraries'])->whereNumber('userId');
 Route::post('/users/{userId}/follow', [SocialProfileController::class, 'toggleFollow'])->whereNumber('userId');
 
 // ── Bảng tin & Bài viết (Feed & Posts) ────────────────────────────
@@ -29,3 +31,4 @@ Route::post('/posts/{id}/comments', [SocialInteractionController::class, 'storeC
 Route::get('/search', [SocialInteractionController::class, 'search']);
 Route::get('/activity', [SocialInteractionController::class, 'activity']);
 Route::post('/activity/read', [SocialInteractionController::class, 'markActivityRead']);
+Route::post('/reports', [SocialInteractionController::class, 'reportContent']);

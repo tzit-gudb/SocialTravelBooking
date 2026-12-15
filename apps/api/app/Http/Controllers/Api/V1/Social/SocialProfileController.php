@@ -64,6 +64,40 @@ class SocialProfileController extends Controller
     }
 
     /**
+     * GET /api/v1/social/users/{userId}/posts
+     */
+    public function posts(Request $request, int $userId): JsonResponse
+    {
+        /** @var User $viewer */
+        $viewer = $request->user() ?? $request->attributes->get('userModel');
+        $result = $this->socialService->listUserPosts($viewer, $userId, [
+            'per_page' => (int) $request->query('per_page', 15),
+            'page' => $request->query('page'),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $result['data'],
+            'meta' => $result['meta'],
+        ]);
+    }
+
+    /**
+     * GET /api/v1/social/users/{userId}/itineraries
+     */
+    public function itineraries(Request $request, int $userId): JsonResponse
+    {
+        /** @var User $viewer */
+        $viewer = $request->user() ?? $request->attributes->get('userModel');
+        $items = $this->socialService->listUserSharedItineraries($viewer, $userId);
+
+        return response()->json([
+            'success' => true,
+            'data' => $items,
+        ]);
+    }
+
+    /**
      * POST /api/v1/social/users/{userId}/follow
      */
     public function toggleFollow(Request $request, int $userId): JsonResponse

@@ -10,6 +10,7 @@ use App\Http\Requests\Admin\UpsertCouponRequest;
 use App\Models\Coupon;
 use App\Models\User;
 use App\Models\UserCoupon;
+use App\Services\SystemNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -230,6 +231,24 @@ class AdminCouponController extends Controller
                 } catch (\Throwable $e) {
                     Log::warning('Không thể phát CouponGranted: '.$e->getMessage());
                 }
+
+                $discountLabel = $coupon->type === 'percent'
+                    ? rtrim(rtrim(number_format((float) $coupon->discount_value, 1, '.', ''), '0'), '.').'%'
+                    : number_format((float) $coupon->discount_value, 0, ',', '.').'₫';
+                app(SystemNotificationService::class)->notify(
+                    userId: (int) $tourist->id,
+                    category: 'coupon',
+                    type: 'coupon_granted',
+                    title: "Bạn vừa nhận được mã ưu đãi {$coupon->code}!",
+                    body: "Quản trị viên vừa tặng riêng cho bạn mã giảm giá {$coupon->code} (giảm {$discountLabel})."
+                        .(filled($note) ? " Lời nhắn: {$note}" : ' Dùng ngay khi đặt dịch vụ du lịch!'),
+                    data: [
+                        'coupon_id' => $coupon->id,
+                        'coupon_code' => $coupon->code,
+                        'discount_value' => (float) $coupon->discount_value,
+                        'type' => $coupon->type,
+                    ]
+                );
             }
         }
 

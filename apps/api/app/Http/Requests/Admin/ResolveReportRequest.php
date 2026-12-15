@@ -17,7 +17,7 @@ class ResolveReportRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'action' => ['required', 'string', 'in:hide,dismiss'],
+            'action' => ['required', 'string', 'in:hide,dismiss,hide_and_ban'],
             'resolution_note' => ['nullable', 'string', 'max:500'],
         ];
     }
@@ -29,7 +29,7 @@ class ResolveReportRequest extends FormRequest
     {
         return [
             'action.required' => 'Vui lòng chọn hành động xử lý báo cáo.',
-            'action.in' => 'Hành động xử lý chỉ hỗ trợ ẩn nội dung (hide) hoặc bỏ qua (dismiss).',
+            'action.in' => 'Hành động xử lý chỉ hỗ trợ ẩn nội dung (hide), bỏ qua (dismiss) hoặc ẩn & khóa tài khoản (hide_and_ban).',
             'resolution_note.max' => 'Ghi chú xử lý không được vượt quá 500 ký tự.',
         ];
     }

@@ -138,4 +138,32 @@ class SocialInteractionController extends Controller
             'data' => ['marked_read' => $updated],
         ]);
     }
+
+    /**
+     * POST /api/v1/social/reports
+     */
+    public function reportContent(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user() ?? $request->attributes->get('userModel');
+        $validated = $request->validate([
+            'reportable_type' => ['required', 'string', 'in:post,comment'],
+            'reportable_id' => ['required', 'integer', 'min:1'],
+            'category' => ['required', 'string', 'in:hate_speech,spam,misinformation,inappropriate,harassment,other'],
+            'details' => ['nullable', 'string', 'max:500'],
+        ], [
+            'reportable_type.in' => 'Loại nội dung báo cáo không hợp lệ.',
+            'category.required' => 'Vui lòng chọn lý do báo cáo.',
+            'category.in' => 'Lý do báo cáo không hợp lệ.',
+            'details.max' => 'Mô tả chi tiết không vượt quá 500 ký tự.',
+        ]);
+
+        $report = $this->socialService->reportContent($user, $validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Đã gửi báo cáo tới quản trị viên. Cảm ơn bạn đã góp phần bảo vệ cộng đồng!',
+            'data' => $report,
+        ], 201);
+    }
 }

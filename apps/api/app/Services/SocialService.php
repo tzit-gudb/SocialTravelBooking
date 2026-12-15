@@ -14,6 +14,7 @@ use App\Models\Service;
 use App\Models\SocialNotification;
 use App\Models\SocialProfile;
 use App\Models\Tag;
+use App\Models\TripItinerary;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -747,17 +748,18 @@ class SocialService
             'reportable_type' => $targetType,
             'reportable_id' => $targetId,
             'reason' => sprintf(
-                'AI tự động phát hiện %s có dấu hiệu %s (xác suất độc hại: %.1f%%).',
-                $targetType === 'comment' ? 'bình luận' : 'bài viết',
+                '%s %s có dấu hiệu %s (xác suất độc hại: %.1f%%).',
+                $isAutoHide ? '[AI tự động tạm ẩn]' : '[AI cảnh báo kiểm duyệt]',
+                $targetType === 'comment' ? 'Bình luận' : 'Bài viết',
                 $label === 'HATE' ? 'ngôn từ thù ghét (HATE)' : 'xúc phạm (OFFENSIVE)',
                 $toxicProb * 100
             ),
-            'status' => $isAutoHide ? 'resolved_hidden' : 'pending',
+            'status' => 'pending',
             'source' => 'ai_moderation',
             'ai_label' => $label,
             'ai_toxic_prob' => $toxicProb,
-            'resolved_at' => $isAutoHide ? now() : null,
-            'resolution_note' => $isAutoHide ? 'Hệ thống AI tự động chặn hiển thị do vi phạm tiêu chuẩn cộng đồng.' : null,
+            'resolved_at' => null,
+            'resolution_note' => null,
         ]);
 
         try {
@@ -765,6 +767,172 @@ class SocialService
         } catch (\Throwable $e) {
             Log::warning('Không thể phát ContentReportCreated: '.$e->getMessage());
         }
+    }
+
+    /**
+     * Người dùng gửi báo cáo vi phạm cho bài viết hoặc bình luận về hàng chờ Admin.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function reportContent(User $reporter, array $data): array
+    {
+        $reportableType = (string) ($data['reportable_type'] ?? '');
+        $reportableId = (int) ($data['reportable_id'] ?? 0);
+        $category = (string) ($data['category'] ?? 'other');
+        $details = trim((string) ($data['details'] ?? ''));
+
+        $categoryLabels = [
+            'hate_speech' => 'Ngôn từ thù ghét, xúc phạm hoặc phân biệt đối xử',
+            'spam' => 'Spam, quảng cáo rác hoặc lặp lại gây phiền',
+            'misinformation' => 'Thông tin sai lệch, lừa đảo du lịch',
+            'inappropriate' => 'Nội dung nhạy cảm, bạo lực hoặc không phù hợp',
+            'harassment' => 'Quấy rối, đe dọa hoặc bắt nạt cá nhân',
+            'other' => 'Lý do vi phạm khác',
+        ];
+
+        $categoryLabel = $categoryLabels[$category] ?? $categoryLabels['other'];
+
+        if ($reportableType === 'post') {
+            $target = Post::query()->where('id', $reportableId)->where('is_hidden', false)->first();
+            if (! $target) {
+                throw new NotFoundHttpException('Bài viết không tồn tại hoặc đã bị ẩn.');
+            }
+            if ((int) $target->user_id === (int) $reporter->id) {
+                throw new HttpException(422, 'Bạn không thể tự báo cáo bài viết của chính mình.');
+            }
+        } elseif ($reportableType === 'comment') {
+            $target = Comment::query()->where('id', $reportableId)->where('is_hidden', false)->first();
+            if (! $target) {
+                throw new NotFoundHttpException('Bình luận không tồn tại hoặc đã bị ẩn.');
+            }
+            if ((int) $target->user_id === (int) $reporter->id) {
+                throw new HttpException(422, 'Bạn không thể tự báo cáo bình luận của chính mình.');
+            }
+        } else {
+            throw new HttpException(422, 'Loại nội dung báo cáo không hợp lệ.');
+        }
+
+        $alreadyPending = ContentReport::query()
+            ->where('reporter_id', $reporter->id)
+            ->where('reportable_type', $reportableType)
+            ->where('reportable_id', $reportableId)
+            ->where('status', 'pending')
+            ->exists();
+
+        if ($alreadyPending) {
+            throw new HttpException(422, 'Bạn đã gửi báo cáo cho nội dung này và quản trị viên đang xem xét.');
+        }
+
+        $reason = $details !== ''
+            ? "[{$categoryLabel}] {$details}"
+            : $categoryLabel;
+
+        $report = ContentReport::create([
+            'reporter_id' => $reporter->id,
+            'reportable_type' => $reportableType,
+            'reportable_id' => $reportableId,
+            'reason' => Str::limit($reason, 500),
+            'status' => 'pending',
+            'source' => 'user',
+        ]);
+
+        try {
+            ContentReportCreated::dispatch($report);
+        } catch (\Throwable $e) {
+            Log::warning('Không thể phát ContentReportCreated (User Report): '.$e->getMessage());
+        }
+
+        return [
+            'id' => $report->id,
+            'reportable_type' => $report->reportable_type,
+            'reportable_id' => $report->reportable_id,
+            'reason' => $report->reason,
+            'status' => $report->status,
+            'created_at' => $report->created_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Danh sách bài viết công khai (hoặc toàn bộ nếu là chủ sở hữu) của một người dùng MXH.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function listUserPosts(User $viewer, int $targetUserId, array $filters = []): array
+    {
+        $exists = SocialProfile::query()->where('user_id', $targetUserId)->exists();
+        if (! $exists) {
+            throw new NotFoundHttpException('Tài khoản mạng xã hội này không tồn tại.');
+        }
+
+        return $this->listFeed($viewer, [
+            'tab' => $viewer->id === $targetUserId ? 'mine' : 'for_you',
+            'user_id' => $targetUserId,
+            'per_page' => (int) ($filters['per_page'] ?? 15),
+            'page' => $filters['page'] ?? null,
+        ]);
+    }
+
+    /**
+     * Danh sách lịch trình công khai đã chia sẻ của một người dùng MXH.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listUserSharedItineraries(User $viewer, int $targetUserId): array
+    {
+        $exists = SocialProfile::query()->where('user_id', $targetUserId)->exists();
+        if (! $exists) {
+            throw new NotFoundHttpException('Tài khoản mạng xã hội này không tồn tại.');
+        }
+
+        $query = TripItinerary::query()
+            ->where('user_id', $targetUserId)
+            ->with(['items' => fn ($q) => $q->orderBy('day_number')->orderBy('sort_order')])
+            ->latest('updated_at');
+
+        if ($viewer->id !== $targetUserId) {
+            $query->where('is_public', true);
+        }
+
+        return $query->limit(30)->get()->map(function (TripItinerary $itin): array {
+            $days = [];
+            foreach ($itin->items->groupBy('day_number') as $dayNum => $dayItems) {
+                $days[] = [
+                    'day_number' => (int) $dayNum,
+                    'items' => $dayItems->map(fn ($it) => [
+                        'id' => $it->id,
+                        'sort_order' => (int) $it->sort_order,
+                        'start_time' => $it->start_time,
+                        'duration_min' => (int) $it->duration_min,
+                        'custom_name' => $it->custom_name,
+                        'poi_category' => $it->poi_category,
+                        'estimated_cost_vnd' => (int) $it->estimated_cost_vnd,
+                        'service_id' => $it->service_id,
+                        'is_bookable_stb' => $it->service_id !== null,
+                    ])->values()->all(),
+                ];
+            }
+
+            return [
+                'id' => $itin->id,
+                'title' => $itin->title,
+                'province_slug' => $itin->province_slug,
+                'province_name' => $itin->province_name,
+                'start_date' => $itin->start_date?->format('Y-m-d'),
+                'end_date' => $itin->end_date?->format('Y-m-d'),
+                'days_count' => (int) $itin->days_count,
+                'travelers_count' => (int) $itin->travelers_count,
+                'budget_vnd' => $itin->budget_vnd,
+                'total_estimated_cost_vnd' => (int) $itin->total_estimated_cost_vnd,
+                'total_distance_km' => round((float) $itin->total_distance_km, 1),
+                'total_travel_minutes' => (int) $itin->total_travel_minutes,
+                'items_count' => $itin->items->count(),
+                'clones_count' => (int) ($itin->clones_count ?? 0),
+                'is_public' => (bool) $itin->is_public,
+                'days' => $days,
+            ];
+        })->values()->all();
     }
 
     /**

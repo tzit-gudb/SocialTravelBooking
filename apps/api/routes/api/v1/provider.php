@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\Provider\ProviderBadgeController;
 use App\Http\Controllers\Api\V1\Provider\ProviderBankAccountController;
 use App\Http\Controllers\Api\V1\Provider\ProviderBookingController;
 use App\Http\Controllers\Api\V1\Provider\ProviderCampaignController;
+use App\Http\Controllers\Api\V1\Provider\ProviderChatController;
 use App\Http\Controllers\Api\V1\Provider\ProviderDashboardController;
 use App\Http\Controllers\Api\V1\Provider\ProviderProfileController;
 use App\Http\Controllers\Api\V1\Provider\ProviderReviewController;
@@ -98,4 +99,11 @@ Route::prefix('reviews')->group(function () {
 // ── Provider AI Tour Itinerary Generator (Gemini Structured Output) ──
 Route::prefix('ai')->group(function () {
     Route::post('/generate-itinerary', [AiTourController::class, 'generateItinerary'])->middleware('throttle:10,60');
+});
+
+// ── Provider Customer Messages Inbox (Realtime Reverb) ──────────
+Route::prefix('conversations')->group(function () {
+    Route::get('/', [ProviderChatController::class, 'index']);
+    Route::get('/{id}/messages', [ProviderChatController::class, 'messages'])->whereNumber('id');
+    Route::post('/{id}/messages', [ProviderChatController::class, 'send'])->whereNumber('id');
 });

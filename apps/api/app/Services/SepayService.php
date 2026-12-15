@@ -354,6 +354,24 @@ class SepayService
             }
 
             app(TransactionalMailService::class)->sendBookingConfirmedTicket($result['_booking_model']);
+
+            $paidBooking = $result['_booking_model'];
+            if ($paidBooking->user_id) {
+                $paidAmount = number_format((float) ($result['amount'] ?? $paidBooking->deposit_amount), 0, ',', '.');
+                app(SystemNotificationService::class)->notify(
+                    userId: (int) $paidBooking->user_id,
+                    category: 'booking',
+                    type: 'payment_paid',
+                    title: 'Thanh toán thành công — Vé đã được xác nhận',
+                    body: "Chúng tôi đã nhận {$paidAmount}₫ cho đơn {$paidBooking->booking_code}. Mã QR check-in đã sẵn sàng trong mục Chuyến đi.",
+                    data: [
+                        'booking_id' => $paidBooking->id,
+                        'booking_code' => $paidBooking->booking_code,
+                        'service_id' => $paidBooking->service_id,
+                        'status' => 'confirmed',
+                    ]
+                );
+            }
         }
 
         unset($result['_booking_model']);

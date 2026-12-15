@@ -32,6 +32,7 @@ class ProviderBadgeController extends Controller
                     'unreplied_reviews' => 0,
                     'paid_withdrawals' => 0,
                     'open_campaigns' => 0,
+                    'unread_messages' => 0,
                 ],
             ]);
         }
@@ -71,9 +72,10 @@ class ProviderBadgeController extends Controller
                             (SELECT COUNT(*) FROM bookings WHERE provider_id = ? AND status IN ('confirmed', 'checked_in')) AS actionable_bookings,
                             (SELECT COUNT(*) FROM reviews r INNER JOIN services s ON s.id = r.service_id WHERE s.provider_id = ? AND s.deleted_at IS NULL AND r.is_hidden = FALSE AND (r.provider_reply IS NULL OR TRIM(r.provider_reply) = '')) AS unreplied_reviews,
                             (SELECT COUNT(*) FROM withdrawal_requests WHERE provider_id = ? AND status = 'paid') AS paid_withdrawals,
-                            (SELECT COUNT(*) FROM holiday_campaigns WHERE status = 'active' AND ends_at >= ?) AS open_campaigns
+                            (SELECT COUNT(*) FROM holiday_campaigns WHERE status = 'active' AND ends_at >= ?) AS open_campaigns,
+                            (SELECT COALESCE(SUM(provider_unread_count), 0) FROM conversations WHERE provider_id = ?) AS unread_messages
                         SQL,
-                        [$providerId, $providerId, $providerId, $now]
+                        [$providerId, $providerId, $providerId, $now, $providerId]
                     );
                 } else {
                     $svc = DB::selectOne(
@@ -100,9 +102,10 @@ class ProviderBadgeController extends Controller
                             (SELECT COUNT(*) FROM bookings WHERE provider_id = ? AND status IN ('confirmed', 'checked_in')) AS actionable_bookings,
                             (SELECT COUNT(*) FROM reviews r INNER JOIN services s ON s.id = r.service_id WHERE s.provider_id = ? AND s.deleted_at IS NULL AND r.is_hidden = 0 AND (r.provider_reply IS NULL OR TRIM(r.provider_reply) = '')) AS unreplied_reviews,
                             (SELECT COUNT(*) FROM withdrawal_requests WHERE provider_id = ? AND status = 'paid') AS paid_withdrawals,
-                            (SELECT COUNT(*) FROM holiday_campaigns WHERE status = 'active' AND ends_at >= ?) AS open_campaigns
+                            (SELECT COUNT(*) FROM holiday_campaigns WHERE status = 'active' AND ends_at >= ?) AS open_campaigns,
+                            (SELECT COALESCE(SUM(provider_unread_count), 0) FROM conversations WHERE provider_id = ?) AS unread_messages
                         SQL,
-                        [$providerId, $providerId, $providerId, $now]
+                        [$providerId, $providerId, $providerId, $now, $providerId]
                     );
                 }
 
@@ -115,6 +118,7 @@ class ProviderBadgeController extends Controller
                     'unreplied_reviews' => (int) ($ops->unreplied_reviews ?? 0),
                     'paid_withdrawals' => (int) ($ops->paid_withdrawals ?? 0),
                     'open_campaigns' => (int) ($ops->open_campaigns ?? 0),
+                    'unread_messages' => (int) ($ops->unread_messages ?? 0),
                 ];
             }
         );
