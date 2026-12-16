@@ -291,11 +291,11 @@ class PublicServiceController extends Controller
         }
 
         if ($sort === 'price_asc') {
-            $query->orderBy('services.base_price', 'asc');
+            $query->orderBy('services.base_price', 'asc')->orderByDesc('services.id');
         } elseif ($sort === 'price_desc') {
-            $query->orderBy('services.base_price', 'desc');
+            $query->orderBy('services.base_price', 'desc')->orderByDesc('services.id');
         } elseif ($sort === 'rating') {
-            $query->orderByDesc('services.rating_avg')->orderByDesc('services.total_bookings');
+            $query->orderByDesc('services.rating_avg')->orderByDesc('services.total_bookings')->orderByDesc('services.id');
         } else {
             $nowStr = now()->toDateTimeString();
             $promoScores = DB::table('service_promotions as sp')
@@ -312,7 +312,8 @@ class PublicServiceController extends Controller
             $query->leftJoinSub($promoScores, 'active_promo_scores', 'active_promo_scores.service_id', '=', 'services.id')
                 ->select('services.*')
                 ->orderByRaw('COALESCE(active_promo_scores.promo_priority_score, -1) DESC')
-                ->orderByDesc('services.created_at');
+                ->orderByDesc('services.created_at')
+                ->orderByDesc('services.id');
         }
 
         $paginated = $query->paginate($perPage);
