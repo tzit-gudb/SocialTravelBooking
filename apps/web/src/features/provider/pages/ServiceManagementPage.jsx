@@ -16,8 +16,10 @@ import {
   MapPin,
 } from "lucide-react";
 import ProviderLayout from "../layouts/ProviderLayout";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { ServiceGridSkeleton } from "../../../components/ui/Skeleton";
 import { queryKeys } from "../../../lib/queryClient";
 import ServiceFormStepper from "../components/ServiceFormStepper";
@@ -37,6 +39,7 @@ export default function ServiceManagementPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
   const modeParam = searchParams.get("mode");
   const createParam = searchParams.get("create");
   const editIdParam = searchParams.get("id");
@@ -52,10 +55,11 @@ export default function ServiceManagementPage() {
   const [selectedSummary, setSelectedSummary] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const servicesQueryParams = { status: statusFilter, q: searchQuery };
+  const servicesQueryParams = { status: statusFilter, q: searchQuery, page, per_page: perPage };
   const {
     data: servicesResponse,
     isLoading,
+    isFetching,
     error: servicesError,
   } = useQuery({
     queryKey: queryKeys.providerServices(servicesQueryParams),
@@ -65,6 +69,12 @@ export default function ServiceManagementPage() {
   });
 
   const services = Array.isArray(servicesResponse?.data) ? servicesResponse.data : [];
+  const meta = servicesResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: services.length,
+  };
 
   const { data: metaData } = useQuery({
     queryKey: queryKeys.providerServiceMeta(),
@@ -122,6 +132,7 @@ export default function ServiceManagementPage() {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("status", nextStatus || "all");
+      next.delete("page");
       return next;
     });
   };
@@ -568,6 +579,20 @@ export default function ServiceManagementPage() {
                 })}
               </div>
             )}
+
+            {!isLoading && meta.total > 0 ? (
+              <div className="bg-surface-elevated border border-border-subtle rounded-2xl overflow-hidden shadow-xs">
+                <PaginationBar
+                  meta={meta}
+                  itemCount={services.length}
+                  itemLabel="dịch vụ"
+                  onPageChange={setPage}
+                  onPerPageChange={setPerPage}
+                  isLoading={isFetching}
+                  className="border-t-0"
+                />
+              </div>
+            ) : null}
           </>
         )}
       </div>

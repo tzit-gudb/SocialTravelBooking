@@ -21,6 +21,7 @@ export function useDebouncedUrlSearch(searchParams, setSearchParams, paramKey = 
           const next = new URLSearchParams(prev);
           if (!searchInput.trim()) next.delete(paramKey);
           else next.set(paramKey, searchInput);
+          next.delete("page");
           return next;
         },
         { replace: true },

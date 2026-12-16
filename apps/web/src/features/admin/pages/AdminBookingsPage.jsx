@@ -3,8 +3,10 @@ import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import { echo } from "../../../lib/echo";
 import AdminBookingsTable from "../components/AdminBookingsTable";
@@ -32,6 +34,7 @@ export default function AdminBookingsPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
 
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [errorToast, setErrorToast] = useState(null);
@@ -60,6 +63,7 @@ export default function AdminBookingsPage() {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set(key, value);
+      next.delete("page");
       return next;
     });
   };
@@ -68,21 +72,35 @@ export default function AdminBookingsPage() {
     status: statusFilter,
     payment_status: paymentFilter,
     q: searchQuery,
+    page,
+    per_page: perPage,
   });
 
-  const { data: bookingsResponse, isLoading } = useQuery({
+  const {
+    data: bookingsResponse,
+    isLoading,
+    isFetching,
+  } = useQuery({
     queryKey: currentQueryKey,
     queryFn: () =>
       adminBookingApi.listBookings({
         status: statusFilter,
         payment_status: paymentFilter,
         q: searchQuery,
+        page,
+        per_page: perPage,
       }),
     placeholderData: keepPreviousData,
   });
 
   const bookings = bookingsResponse?.data || [];
   const counts = bookingsResponse?.counts || DEFAULT_BOOKING_COUNTS;
+  const meta = bookingsResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: bookings.length,
+  };
 
   useEffect(() => {
     const channel = echo.private("admin.operations");
@@ -172,6 +190,16 @@ export default function AdminBookingsPage() {
           onSearchChange={setSearchInput}
           counts={counts}
           onViewDetail={handleViewDetail}
+          pagination={
+            <PaginationBar
+              meta={meta}
+              itemCount={bookings.length}
+              itemLabel="đơn đặt chỗ"
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              isLoading={isFetching}
+            />
+          }
         />
       </div>
 

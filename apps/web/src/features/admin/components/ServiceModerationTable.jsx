@@ -34,6 +34,7 @@ export default function ServiceModerationTable({
   onReviewDetail,
   onQuickApprove,
   onOpenReject,
+  pagination = null,
 }) {
   const pendingCount = counts?.pending_review || 0;
 
@@ -274,14 +275,15 @@ export default function ServiceModerationTable({
       </div>
 
       {/* Footer bảng */}
-      {!isLoading && services.length > 0 && (
-        <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
-          <span>
-            Hiển thị <strong>{services.length}</strong> dịch vụ
-          </span>
-          <span>Dữ liệu cập nhật theo bộ lọc hiện tại</span>
-        </div>
-      )}
+      {pagination ||
+        (!isLoading && services.length > 0 && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
+            <span>
+              Hiển thị <strong>{services.length}</strong> dịch vụ
+            </span>
+            <span>Dữ liệu cập nhật theo bộ lọc hiện tại</span>
+          </div>
+        ))}
     </div>
   );
 }

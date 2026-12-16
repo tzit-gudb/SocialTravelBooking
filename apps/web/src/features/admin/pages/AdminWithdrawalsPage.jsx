@@ -3,9 +3,11 @@ import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Banknote, CheckCircle2, Search } from "lucide-react";
 import AdminLayout from "../layouts/AdminLayout";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import { formatCurrencyVnd } from "../../provider/models/serviceFormModel";
 import adminWithdrawalApi from "../services/adminWithdrawalApi";
@@ -55,6 +57,7 @@ export default function AdminWithdrawalsPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
 
   const [feedback, setFeedback] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -75,6 +78,8 @@ export default function AdminWithdrawalsPage() {
   const activeQueryKey = queryKeys.adminWithdrawals({
     status: statusFilter,
     q: searchQuery,
+    page,
+    per_page: perPage,
   });
 
   const {
@@ -88,6 +93,8 @@ export default function AdminWithdrawalsPage() {
       adminWithdrawalApi.listWithdrawals({
         status: statusFilter,
         q: searchQuery,
+        page,
+        per_page: perPage,
       }),
     placeholderData: keepPreviousData,
     staleTime: 45 * 1000,
@@ -104,6 +111,12 @@ export default function AdminWithdrawalsPage() {
 
   const withdrawals = Array.isArray(withdrawalsResponse?.data) ? withdrawalsResponse.data : [];
   const counts = withdrawalsResponse?.counts || DEFAULT_COUNTS;
+  const meta = withdrawalsResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: withdrawals.length,
+  };
 
   // Đồng bộ Realtime ngay lập tức từ sự kiện của AdminLayout
   useEffect(() => {
@@ -182,6 +195,7 @@ export default function AdminWithdrawalsPage() {
       const next = new URLSearchParams(prev);
       if (nextStatus === "all") next.delete("status");
       else next.set("status", nextStatus);
+      next.delete("page");
       return next;
     });
   };
@@ -389,6 +403,15 @@ export default function AdminWithdrawalsPage() {
               </tbody>
             </table>
           </div>
+
+          <PaginationBar
+            meta={meta}
+            itemCount={withdrawals.length}
+            itemLabel="lệnh rút tiền"
+            onPageChange={setPage}
+            onPerPageChange={setPerPage}
+            isLoading={isFetching}
+          />
         </div>
       </div>
 

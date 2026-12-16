@@ -28,13 +28,37 @@ export default function CouponGrantModal({
     let mounted = true;
     setIsLoadingData(true);
 
-    Promise.all([
-      adminUserApi.listUsers({ role: "tourist", status: "active", per_page: 100 }),
-      adminCouponApi.listCouponGrants(coupon.id),
-    ])
-      .then(([usersRes, grantsRes]) => {
+    const fetchAllActiveTourists = async () => {
+      const firstPage = await adminUserApi.listUsers({
+        role: "tourist",
+        status: "active",
+        page: 1,
+        per_page: 100,
+      });
+      const all = [...(firstPage?.data || [])];
+      const lastPage = Number(firstPage?.meta?.last_page || 1);
+      if (lastPage > 1) {
+        const rest = await Promise.all(
+          Array.from({ length: Math.min(lastPage - 1, 9) }, (_, idx) =>
+            adminUserApi.listUsers({
+              role: "tourist",
+              status: "active",
+              page: idx + 2,
+              per_page: 100,
+            }),
+          ),
+        );
+        rest.forEach((res) => {
+          if (Array.isArray(res?.data)) all.push(...res.data);
+        });
+      }
+      return all;
+    };
+
+    Promise.all([fetchAllActiveTourists(), adminCouponApi.listCouponGrants(coupon.id)])
+      .then(([allTourists, grantsRes]) => {
         if (!mounted) return;
-        setTourists(usersRes?.data || []);
+        setTourists(allTourists);
         setGrants(grantsRes?.data || []);
       })
       .finally(() => {

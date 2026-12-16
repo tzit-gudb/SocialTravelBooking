@@ -3,8 +3,10 @@ import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import AdminUsersTable from "../components/AdminUsersTable";
 import UserDetailModal from "../components/UserDetailModal";
@@ -26,6 +28,7 @@ export default function AdminUsersPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
 
   useEffect(() => {
     if (!searchParams.has("role") || !searchParams.has("status")) {
@@ -47,6 +50,7 @@ export default function AdminUsersPage() {
         const next = new URLSearchParams(prev);
         if (emptyWhen !== null && value === emptyWhen) next.delete(key);
         else next.set(key, value);
+        next.delete("page");
         return next;
       },
       { replace },
@@ -64,19 +68,37 @@ export default function AdminUsersPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const { data: usersResponse, isLoading } = useQuery({
-    queryKey: queryKeys.adminUsers({ role: roleFilter, status: statusFilter, q: searchQuery }),
+  const {
+    data: usersResponse,
+    isLoading,
+    isFetching,
+  } = useQuery({
+    queryKey: queryKeys.adminUsers({
+      role: roleFilter,
+      status: statusFilter,
+      q: searchQuery,
+      page,
+      per_page: perPage,
+    }),
     queryFn: () =>
       adminUserApi.listUsers({
         role: roleFilter,
         status: statusFilter,
         q: searchQuery,
+        page,
+        per_page: perPage,
       }),
     placeholderData: keepPreviousData,
   });
 
   const users = usersResponse?.data || [];
   const counts = usersResponse?.counts || DEFAULT_COUNTS;
+  const meta = usersResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: users.length,
+  };
 
   const statusMutation = useMutation({
     mutationFn: ({ userId, payload }) => adminUserApi.updateUserStatus(userId, payload),
@@ -158,6 +180,16 @@ export default function AdminUsersPage() {
           onViewDetail={handleViewDetail}
           onOpenBan={(u) => setBanTarget(u)}
           onUnban={handleUnban}
+          pagination={
+            <PaginationBar
+              meta={meta}
+              itemCount={users.length}
+              itemLabel="tài khoản"
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              isLoading={isFetching}
+            />
+          }
         />
       </div>
 

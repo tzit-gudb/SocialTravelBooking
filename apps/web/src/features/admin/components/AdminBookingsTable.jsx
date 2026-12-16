@@ -61,6 +61,7 @@ export default function AdminBookingsTable({
   onSearchChange,
   counts = { all: 0, pending_payment: 0, confirmed: 0, checked_in: 0, completed: 0, cancelled: 0 },
   onViewDetail,
+  pagination = null,
 }) {
   return (
     <div className="bg-surface-elevated border border-border-subtle rounded-xl shadow-xs overflow-hidden">
@@ -246,14 +247,15 @@ export default function AdminBookingsTable({
         </table>
       </div>
 
-      {!isLoading && bookings.length > 0 && (
-        <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
-          <span>
-            Hiển thị <strong>{bookings.length}</strong> đơn đặt chỗ
-          </span>
-          <span>Theo dõi dòng tiền thanh toán và giải ngân ký quỹ</span>
-        </div>
-      )}
+      {pagination ||
+        (!isLoading && bookings.length > 0 && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
+            <span>
+              Hiển thị <strong>{bookings.length}</strong> đơn đặt chỗ
+            </span>
+            <span>Theo dõi dòng tiền thanh toán và giải ngân ký quỹ</span>
+          </div>
+        ))}
     </div>
   );
 }

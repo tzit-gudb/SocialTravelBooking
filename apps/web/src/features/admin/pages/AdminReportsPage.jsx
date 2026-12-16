@@ -3,8 +3,10 @@ import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import AdminReportsTable from "../components/AdminReportsTable";
 import ReportDetailModal from "../components/ReportDetailModal";
@@ -30,6 +32,7 @@ export default function AdminReportsPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
 
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [toast, setToast] = useState(null);
@@ -60,6 +63,7 @@ export default function AdminReportsPage() {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set(key, value);
+      next.delete("page");
       return next;
     });
   };
@@ -69,6 +73,8 @@ export default function AdminReportsPage() {
     type: typeFilter,
     source: sourceFilter,
     q: searchQuery,
+    page,
+    per_page: perPage,
   });
 
   const {
@@ -84,6 +90,8 @@ export default function AdminReportsPage() {
         type: typeFilter,
         source: sourceFilter,
         q: searchQuery,
+        page,
+        per_page: perPage,
       }),
     placeholderData: keepPreviousData,
     staleTime: 45 * 1000,
@@ -100,6 +108,12 @@ export default function AdminReportsPage() {
 
   const reports = reportsResponse?.data || [];
   const counts = reportsResponse?.counts || DEFAULT_COUNTS;
+  const meta = reportsResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: reports.length,
+  };
 
   const resolveMutation = useMutation({
     mutationFn: ({ reportId, action, resolutionNote }) =>
@@ -220,6 +234,16 @@ export default function AdminReportsPage() {
             onSearchChange={setSearchInput}
             counts={counts}
             onViewDetail={handleViewDetail}
+            pagination={
+              <PaginationBar
+                meta={meta}
+                itemCount={reports.length}
+                itemLabel="báo cáo vi phạm"
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+                isLoading={isFetching}
+              />
+            }
           />
         </div>
       </div>

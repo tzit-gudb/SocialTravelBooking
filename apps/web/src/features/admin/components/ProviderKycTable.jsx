@@ -23,6 +23,7 @@ export default function ProviderKycTable({
   onApproveQuick,
   onRequestReject,
   pendingCount = 0,
+  pagination = null,
 }) {
   return (
     <div className="bg-surface-elevated border border-border-subtle rounded-xl shadow-xs overflow-hidden">
@@ -229,14 +230,15 @@ export default function ProviderKycTable({
       </div>
 
       {/* Footer bảng: Tổng số hồ sơ */}
-      {!isLoading && providers.length > 0 && (
-        <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
-          <span>
-            Hiển thị <strong>{providers.length}</strong> hồ sơ đối tác
-          </span>
-          <span>Hệ thống tự động đồng bộ thời gian thực</span>
-        </div>
-      )}
+      {pagination ||
+        (!isLoading && providers.length > 0 && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
+            <span>
+              Hiển thị <strong>{providers.length}</strong> hồ sơ đối tác
+            </span>
+            <span>Hệ thống tự động đồng bộ thời gian thực</span>
+          </div>
+        ))}
     </div>
   );
 }

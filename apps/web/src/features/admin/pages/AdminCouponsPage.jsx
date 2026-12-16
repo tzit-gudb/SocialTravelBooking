@@ -3,8 +3,10 @@ import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import AdminCouponsTable from "../components/AdminCouponsTable";
 import CouponFormModal from "../components/CouponFormModal";
@@ -24,6 +26,7 @@ export default function AdminCouponsPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
 
   const [toast, setToast] = useState(null);
   const [dismissedError, setDismissedError] = useState(null);
@@ -50,13 +53,19 @@ export default function AdminCouponsPage() {
         const next = new URLSearchParams(prev);
         if (emptyWhen !== null && value === emptyWhen) next.delete(key);
         else next.set(key, value);
+        next.delete("page");
         return next;
       },
       { replace },
     );
   };
 
-  const activeQueryKey = queryKeys.adminCoupons({ status: statusFilter, q: searchQuery });
+  const activeQueryKey = queryKeys.adminCoupons({
+    status: statusFilter,
+    q: searchQuery,
+    page,
+    per_page: perPage,
+  });
 
   const {
     data: couponsResponse,
@@ -69,6 +78,8 @@ export default function AdminCouponsPage() {
       adminCouponApi.listCoupons({
         status: statusFilter,
         q: searchQuery,
+        page,
+        per_page: perPage,
       }),
     placeholderData: keepPreviousData,
     staleTime: 45 * 1000,
@@ -82,6 +93,12 @@ export default function AdminCouponsPage() {
 
   const coupons = couponsResponse?.data || [];
   const counts = couponsResponse?.counts || DEFAULT_COUNTS;
+  const meta = couponsResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: coupons.length,
+  };
 
   const invalidateRelated = () => {
     queryClient.invalidateQueries({ queryKey: ["admin", "coupons"] });
@@ -268,6 +285,16 @@ export default function AdminCouponsPage() {
             onEdit={(c) => setFormTarget(c)}
             onDelete={handleDeleteCoupon}
             onOpenGrant={(c) => setGrantTarget(c)}
+            pagination={
+              <PaginationBar
+                meta={meta}
+                itemCount={coupons.length}
+                itemLabel="mã ưu đãi"
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+                isLoading={isFetching}
+              />
+            }
           />
         </div>
       </div>

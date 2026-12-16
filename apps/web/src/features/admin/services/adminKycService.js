@@ -78,12 +78,13 @@ export const adminKycService = {
    * Lấy danh sách hồ sơ KYC của Provider (GET /api/v1/admin/kyc/providers)
    * @param {Object} params { status: 'all' | 'pending' | 'approved' | 'rejected', search: string, page: number }
    */
-  async fetchKycProviders({ status = "all", search = "", page = 1 } = {}) {
+  async fetchKycProviders({ status = "all", search = "", page = 1, per_page = 15 } = {}) {
     try {
       const queryParams = new URLSearchParams();
       if (status && status !== "all") queryParams.append("status", status);
       if (search) queryParams.append("search", search);
       queryParams.append("page", String(page));
+      queryParams.append("per_page", String(per_page));
 
       const response = await apiClient.get(`/admin/kyc/providers?${queryParams.toString()}`);
       if (response?.data) return response;

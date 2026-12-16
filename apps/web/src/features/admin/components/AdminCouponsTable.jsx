@@ -46,6 +46,7 @@ export default function AdminCouponsTable({
   onEdit,
   onDelete,
   onOpenGrant,
+  pagination = null,
 }) {
   return (
     <div className="bg-surface-elevated border border-border-subtle rounded-xl shadow-xs overflow-hidden">
@@ -248,14 +249,15 @@ export default function AdminCouponsTable({
       </div>
 
       {/* Footer bảng */}
-      {!isLoading && coupons.length > 0 && (
-        <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
-          <span>
-            Hiển thị <strong>{coupons.length}</strong> mã ưu đãi
-          </span>
-          <span>Có thể tặng trực tiếp mã cho Khách du lịch (Tourist)</span>
-        </div>
-      )}
+      {pagination ||
+        (!isLoading && coupons.length > 0 && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
+            <span>
+              Hiển thị <strong>{coupons.length}</strong> mã ưu đãi
+            </span>
+            <span>Có thể tặng trực tiếp mã cho Khách du lịch (Tourist)</span>
+          </div>
+        ))}
     </div>
   );
 }

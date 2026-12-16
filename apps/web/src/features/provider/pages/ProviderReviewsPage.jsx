@@ -12,9 +12,11 @@ import {
   Star,
 } from "lucide-react";
 import ProviderLayout from "../layouts/ProviderLayout";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import { echo } from "../../../lib/echo";
 import providerReviewApi from "../services/providerReviewApi";
@@ -104,7 +106,12 @@ export default function ProviderReviewsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const replyFilter = searchParams.get("reply_status") || "all";
   const ratingFilter = searchParams.get("rating") || "all";
-  const currentPage = Math.max(1, Number(searchParams.get("page") || 1));
+  const {
+    page: currentPage,
+    perPage,
+    setPage,
+    setPerPage,
+  } = useUrlPagination(searchParams, setSearchParams);
   const [searchInput, setSearchInput, searchQuery] = useDebouncedUrlSearch(
     searchParams,
     setSearchParams,
@@ -119,12 +126,13 @@ export default function ProviderReviewsPage() {
     rating: ratingFilter,
     q: searchQuery,
     page: currentPage,
-    per_page: 15,
+    per_page: perPage,
   };
 
   const {
     data: reviewsResponse,
     isLoading,
+    isFetching,
     error: reviewsError,
   } = useQuery({
     queryKey: queryKeys.providerReviews(reviewParams),
@@ -580,42 +588,15 @@ export default function ProviderReviewsPage() {
             )}
           </div>
 
-          {!isLoading && meta.last_page > 1 ? (
-            <div className="px-5 py-3.5 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
-              <span>
-                Trang <strong>{meta.current_page}</strong> / <strong>{meta.last_page}</strong>
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={meta.current_page <= 1}
-                  onClick={() => {
-                    setSearchParams((prev) => {
-                      const next = new URLSearchParams(prev);
-                      next.set("page", String(meta.current_page - 1));
-                      return next;
-                    });
-                  }}
-                  className="px-3 py-1 rounded-lg border border-border-subtle bg-white disabled:opacity-40 font-semibold text-ink-primary cursor-pointer"
-                >
-                  Trước
-                </button>
-                <button
-                  type="button"
-                  disabled={meta.current_page >= meta.last_page}
-                  onClick={() => {
-                    setSearchParams((prev) => {
-                      const next = new URLSearchParams(prev);
-                      next.set("page", String(meta.current_page + 1));
-                      return next;
-                    });
-                  }}
-                  className="px-3 py-1 rounded-lg border border-border-subtle bg-white disabled:opacity-40 font-semibold text-ink-primary cursor-pointer"
-                >
-                  Sau
-                </button>
-              </div>
-            </div>
+          {!isLoading ? (
+            <PaginationBar
+              meta={meta}
+              itemCount={reviews.length}
+              itemLabel="đánh giá"
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              isLoading={isFetching}
+            />
           ) : null}
         </div>
       </div>

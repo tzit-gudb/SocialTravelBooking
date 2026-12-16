@@ -3,8 +3,10 @@ import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import adminKycService from "../services/adminKycService";
 import ProviderKycTable from "../components/ProviderKycTable";
@@ -23,6 +25,7 @@ export default function AdminProviderKycPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
 
   useEffect(() => {
     if (!searchParams.has("status")) {
@@ -41,6 +44,7 @@ export default function AdminProviderKycPage() {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("status", nextStatus || "all");
+      next.delete("page");
       return next;
     });
   };
@@ -54,18 +58,35 @@ export default function AdminProviderKycPage() {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  const { data: kycResponse, isLoading } = useQuery({
-    queryKey: queryKeys.adminKyc({ status: statusFilter, search: searchQuery }),
+  const {
+    data: kycResponse,
+    isLoading,
+    isFetching,
+  } = useQuery({
+    queryKey: queryKeys.adminKyc({
+      status: statusFilter,
+      search: searchQuery,
+      page,
+      per_page: perPage,
+    }),
     queryFn: () =>
       adminKycService.fetchKycProviders({
         status: statusFilter,
         search: searchQuery,
+        page,
+        per_page: perPage,
       }),
     placeholderData: keepPreviousData,
   });
 
   const providers = kycResponse?.data || [];
   const pendingCount = kycResponse?.meta?.pending_count ?? 0;
+  const meta = kycResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: providers.length,
+  };
 
   const approveMutation = useMutation({
     mutationFn: (id) => adminKycService.approveKyc(id),
@@ -142,6 +163,16 @@ export default function AdminProviderKycPage() {
           onApproveQuick={handleApprove}
           onRequestReject={handleRequestReject}
           pendingCount={pendingCount}
+          pagination={
+            <PaginationBar
+              meta={meta}
+              itemCount={providers.length}
+              itemLabel="hồ sơ đối tác"
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              isLoading={isFetching}
+            />
+          }
         />
       </div>
 

@@ -3,9 +3,11 @@ import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Eye, Search } from "lucide-react";
 import ProviderLayout from "../layouts/ProviderLayout";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import { echo } from "../../../lib/echo";
 import { formatCurrencyVnd } from "../models/serviceFormModel";
@@ -58,6 +60,7 @@ export default function ProviderBookingsPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
 
   const [errorMsg, setErrorMsg] = useState("");
   const [detailBooking, setDetailBooking] = useState(null);
@@ -70,12 +73,23 @@ export default function ProviderBookingsPage() {
     detailBookingIdRef.current = detailBooking?.id ?? null;
   }, [detailBooking?.id]);
 
-  const { data: bookingsResponse, isLoading } = useQuery({
-    queryKey: queryKeys.providerBookings({ status: statusFilter, q: searchQuery }),
+  const {
+    data: bookingsResponse,
+    isLoading,
+    isFetching,
+  } = useQuery({
+    queryKey: queryKeys.providerBookings({
+      status: statusFilter,
+      q: searchQuery,
+      page,
+      per_page: perPage,
+    }),
     queryFn: () =>
       providerBookingApi.listBookings({
         status: statusFilter,
         q: searchQuery,
+        page,
+        per_page: perPage,
       }),
     placeholderData: keepPreviousData,
   });
@@ -83,6 +97,12 @@ export default function ProviderBookingsPage() {
   const providerId = bookingsResponse?.provider_id ?? null;
   const bookings = Array.isArray(bookingsResponse?.data) ? bookingsResponse.data : [];
   const counts = bookingsResponse?.counts || DEFAULT_PROVIDER_BOOKING_COUNTS;
+  const meta = bookingsResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: bookings.length,
+  };
 
   useEffect(() => {
     if (!providerId) return undefined;
@@ -135,6 +155,7 @@ export default function ProviderBookingsPage() {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("status", nextStatus);
+      next.delete("page");
       return next;
     });
   };
@@ -382,6 +403,15 @@ export default function ProviderBookingsPage() {
               </tbody>
             </table>
           </div>
+
+          <PaginationBar
+            meta={meta}
+            itemCount={bookings.length}
+            itemLabel="đơn đặt chỗ"
+            onPageChange={setPage}
+            onPerPageChange={setPerPage}
+            isLoading={isFetching}
+          />
         </div>
       </div>
 

@@ -46,6 +46,7 @@ export default function AdminUsersTable({
   onViewDetail,
   onOpenBan,
   onUnban,
+  pagination = null,
 }) {
   return (
     <div className="bg-surface-elevated border border-border-subtle rounded-xl shadow-xs overflow-hidden">
@@ -254,14 +255,15 @@ export default function AdminUsersTable({
       </div>
 
       {/* Footer bảng */}
-      {!isLoading && users.length > 0 && (
-        <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
-          <span>
-            Hiển thị <strong>{users.length}</strong> tài khoản
-          </span>
-          <span>Chỉ hiển thị Nhà cung cấp và Khách du lịch</span>
-        </div>
-      )}
+      {pagination ||
+        (!isLoading && users.length > 0 && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
+            <span>
+              Hiển thị <strong>{users.length}</strong> tài khoản
+            </span>
+            <span>Chỉ hiển thị Nhà cung cấp và Khách du lịch</span>
+          </div>
+        ))}
     </div>
   );
 }

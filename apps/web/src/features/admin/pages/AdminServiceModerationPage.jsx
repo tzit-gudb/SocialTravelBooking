@@ -3,8 +3,10 @@ import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "../layouts/AdminLayout";
 import FloatingToast from "../../../components/ui/FloatingToast";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import ServiceModerationTable from "../components/ServiceModerationTable";
 import ServiceDetailReviewModal from "../components/ServiceDetailReviewModal";
@@ -26,6 +28,7 @@ export default function AdminServiceModerationPage() {
     searchParams,
     setSearchParams,
   );
+  const { page, perPage, setPage, setPerPage } = useUrlPagination(searchParams, setSearchParams);
 
   useEffect(() => {
     if (!searchParams.has("status") || !searchParams.has("type")) {
@@ -47,6 +50,7 @@ export default function AdminServiceModerationPage() {
         const next = new URLSearchParams(prev);
         if (emptyWhen !== null && value === emptyWhen) next.delete(key);
         else next.set(key, value);
+        next.delete("page");
         return next;
       },
       { replace },
@@ -64,19 +68,37 @@ export default function AdminServiceModerationPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const { data: servicesResponse, isLoading } = useQuery({
-    queryKey: queryKeys.adminServices({ status: statusFilter, type: typeFilter, q: searchQuery }),
+  const {
+    data: servicesResponse,
+    isLoading,
+    isFetching,
+  } = useQuery({
+    queryKey: queryKeys.adminServices({
+      status: statusFilter,
+      type: typeFilter,
+      q: searchQuery,
+      page,
+      per_page: perPage,
+    }),
     queryFn: () =>
       adminServiceModerationApi.listServices({
         status: statusFilter,
         type: typeFilter,
         q: searchQuery,
+        page,
+        per_page: perPage,
       }),
     placeholderData: keepPreviousData,
   });
 
   const services = servicesResponse?.data || [];
   const counts = servicesResponse?.counts || DEFAULT_SERVICE_COUNTS;
+  const meta = servicesResponse?.meta || {
+    current_page: page,
+    last_page: 1,
+    per_page: perPage,
+    total: services.length,
+  };
 
   const approveMutation = useMutation({
     mutationFn: (serviceId) => adminServiceModerationApi.approveService(serviceId),
@@ -175,6 +197,16 @@ export default function AdminServiceModerationPage() {
           onReviewDetail={handleReviewDetail}
           onQuickApprove={handleApprove}
           onOpenReject={(svc) => setRejectTarget(svc)}
+          pagination={
+            <PaginationBar
+              meta={meta}
+              itemCount={services.length}
+              itemLabel="dịch vụ"
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              isLoading={isFetching}
+            />
+          }
         />
       </div>
 

@@ -49,6 +49,7 @@ export default function AdminReportsTable({
   onSearchChange,
   counts = { all: 0, pending: 0, resolved_hidden: 0, dismissed: 0, pending_ai: 0, pending_user: 0 },
   onViewDetail,
+  pagination = null,
 }) {
   const pendingCount = counts?.pending || 0;
 
@@ -280,14 +281,15 @@ export default function AdminReportsTable({
         </table>
       </div>
 
-      {!isLoading && reports.length > 0 && (
-        <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
-          <span>
-            Hiển thị <strong>{reports.length}</strong> báo cáo vi phạm
-          </span>
-          <span>Bỏ qua báo cáo AI tạm ẩn sẽ tự động khôi phục hiển thị cho tác giả</span>
-        </div>
-      )}
+      {pagination ||
+        (!isLoading && reports.length > 0 && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-slate-50/60 flex items-center justify-between text-xs text-ink-subtle">
+            <span>
+              Hiển thị <strong>{reports.length}</strong> báo cáo vi phạm
+            </span>
+            <span>Bỏ qua báo cáo AI tạm ẩn sẽ tự động khôi phục hiển thị cho tác giả</span>
+          </div>
+        ))}
     </div>
   );
 }

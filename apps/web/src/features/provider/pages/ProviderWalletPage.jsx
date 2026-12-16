@@ -19,9 +19,11 @@ import {
   Wallet,
 } from "lucide-react";
 import ProviderLayout from "../layouts/ProviderLayout";
+import PaginationBar from "../../../components/ui/PaginationBar";
 import Typography from "../../../components/ui/Typography";
 import { Skeleton } from "../../../components/ui/Skeleton";
 import { useDebouncedUrlSearch } from "../../../hooks/useDebouncedUrlSearch";
+import { useUrlPagination } from "../../../hooks/useUrlPagination";
 import { queryKeys } from "../../../lib/queryClient";
 import { echo } from "../../../lib/echo";
 import { formatCurrencyVnd } from "../models/serviceFormModel";
@@ -124,7 +126,13 @@ export default function ProviderWalletPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const typeFilter = searchParams.get("type") || "all";
-  const currentPage = Math.max(1, Number(searchParams.get("page") || 1));
+  const {
+    page: currentPage,
+    perPage,
+    setPage: setTxPage,
+    setPerPage,
+  } = useUrlPagination(searchParams, setSearchParams);
+  const [withdrawalPage, setWithdrawalPage] = useState(1);
   const [searchInput, setSearchInput, searchQuery] = useDebouncedUrlSearch(
     searchParams,
     setSearchParams,
@@ -156,9 +164,13 @@ export default function ProviderWalletPage() {
     staleTime: 45 * 1000,
   });
 
-  const { data: withdrawalsResponse, isLoading: isLoadingWithdrawals } = useQuery({
-    queryKey: queryKeys.providerWalletWithdrawals({ per_page: 10 }),
-    queryFn: () => providerWalletApi.listWithdrawals({ per_page: 10 }),
+  const {
+    data: withdrawalsResponse,
+    isLoading: isLoadingWithdrawals,
+    isFetching: isFetchingWithdrawals,
+  } = useQuery({
+    queryKey: queryKeys.providerWalletWithdrawals({ page: withdrawalPage, per_page: 10 }),
+    queryFn: () => providerWalletApi.listWithdrawals({ page: withdrawalPage, per_page: 10 }),
     placeholderData: keepPreviousData,
     staleTime: 45 * 1000,
   });
@@ -167,12 +179,13 @@ export default function ProviderWalletPage() {
     type: typeFilter,
     q: searchQuery,
     page: currentPage,
-    per_page: 15,
+    per_page: perPage,
   };
 
   const {
     data: transactionsResponse,
     isLoading: isLoadingTx,
+    isFetching: isFetchingTx,
     error: txError,
   } = useQuery({
     queryKey: queryKeys.providerWalletTransactions(txParams),
@@ -187,6 +200,12 @@ export default function ProviderWalletPage() {
   const stats = summaryPayload?.stats || DEFAULT_STATS;
   const bankAccounts = Array.isArray(bankAccountsResponse?.data) ? bankAccountsResponse.data : [];
   const withdrawals = Array.isArray(withdrawalsResponse?.data) ? withdrawalsResponse.data : [];
+  const withdrawalsMeta = withdrawalsResponse?.meta || {
+    current_page: withdrawalPage,
+    last_page: 1,
+    per_page: 10,
+    total: withdrawals.length,
+  };
   const transactions = Array.isArray(transactionsResponse?.data) ? transactionsResponse.data : [];
   const counts = transactionsResponse?.counts || DEFAULT_TX_COUNTS;
   const meta = transactionsResponse?.meta || DEFAULT_TX_META;
@@ -258,14 +277,6 @@ export default function ProviderWalletPage() {
     });
   };
 
-  const handlePageChange = (nextPage) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.set("page", String(nextPage));
-      return next;
-    });
-  };
-
   const withdrawMutation = useMutation({
     mutationFn: (formPayload) => providerWalletApi.withdraw(formPayload),
     onMutate: () => {
@@ -289,13 +300,16 @@ export default function ProviderWalletPage() {
 
       const createdWithdrawal = res?.data?.withdrawal || res?.data?.request;
       if (createdWithdrawal?.id) {
-        queryClient.setQueryData(queryKeys.providerWalletWithdrawals({ per_page: 10 }), (old) => {
-          if (!old || !Array.isArray(old.data)) return old;
-          return {
-            ...old,
-            data: [createdWithdrawal, ...old.data.filter((w) => w.id !== createdWithdrawal.id)],
-          };
-        });
+        queryClient.setQueryData(
+          queryKeys.providerWalletWithdrawals({ page: withdrawalPage, per_page: 10 }),
+          (old) => {
+            if (!old || !Array.isArray(old.data)) return old;
+            return {
+              ...old,
+              data: [createdWithdrawal, ...old.data.filter((w) => w.id !== createdWithdrawal.id)],
+            };
+          },
+        );
       }
 
       setSuccessToast(res?.message || "Gửi yêu cầu rút tiền thành công!");
@@ -724,6 +738,16 @@ export default function ProviderWalletPage() {
               })
             )}
           </div>
+
+          {!isLoadingWithdrawals && withdrawalsMeta.total > 10 ? (
+            <PaginationBar
+              meta={withdrawalsMeta}
+              itemCount={withdrawals.length}
+              itemLabel="lệnh rút tiền"
+              onPageChange={setWithdrawalPage}
+              isLoading={isFetchingWithdrawals}
+            />
+          ) : null}
         </div>
 
         {/* Ghi chú cơ chế Escrow */}
@@ -904,36 +928,15 @@ export default function ProviderWalletPage() {
             </table>
           </div>
 
-          {!isLoadingTx && meta.total > 0 ? (
-            <div className="px-5 py-3.5 border-t border-border-subtle bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-ink-subtle">
-              <span>
-                Hiển thị <strong>{transactions.length}</strong> / <strong>{meta.total}</strong> giao
-                dịch
-              </span>
-              {meta.last_page > 1 ? (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={meta.current_page <= 1}
-                    onClick={() => handlePageChange(meta.current_page - 1)}
-                    className="px-3 py-1 rounded-lg border border-border-subtle bg-white hover:bg-slate-100 disabled:opacity-40 font-semibold text-ink-primary cursor-pointer"
-                  >
-                    Trước
-                  </button>
-                  <span className="px-2 font-semibold text-ink-primary">
-                    Trang {meta.current_page} / {meta.last_page}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={meta.current_page >= meta.last_page}
-                    onClick={() => handlePageChange(meta.current_page + 1)}
-                    className="px-3 py-1 rounded-lg border border-border-subtle bg-white hover:bg-slate-100 disabled:opacity-40 font-semibold text-ink-primary cursor-pointer"
-                  >
-                    Sau
-                  </button>
-                </div>
-              ) : null}
-            </div>
+          {!isLoadingTx ? (
+            <PaginationBar
+              meta={meta}
+              itemCount={transactions.length}
+              itemLabel="giao dịch"
+              onPageChange={setTxPage}
+              onPerPageChange={setPerPage}
+              isLoading={isFetchingTx}
+            />
           ) : null}
         </div>
       </div>
