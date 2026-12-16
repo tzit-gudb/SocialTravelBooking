@@ -38,6 +38,7 @@ const exploreService = {
     if (params.end_date) query.set("end_date", String(params.end_date));
     if (params.quantity) query.set("quantity", String(params.quantity));
     if (params.sort) query.set("sort", params.sort);
+    if (params.page) query.set("page", String(params.page));
     if (params.per_page) query.set("per_page", String(params.per_page));
 
     const qs = query.toString();

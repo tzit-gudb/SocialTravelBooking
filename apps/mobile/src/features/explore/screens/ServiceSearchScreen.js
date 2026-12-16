@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useState } from "react";
+﻿import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FlatList,
   Image,
@@ -40,10 +40,12 @@ import {
   getServiceTypeLabel,
 } from "../models/exploreModel";
 
-function ResultSkeletonList() {
+const PAGE_SIZE = 25;
+
+function ResultSkeletonList({ count = 4, inline = false }) {
   return (
-    <View style={styles.skeletonWrap}>
-      {[1, 2, 3, 4].map((idx) => (
+    <View style={inline ? styles.footerSkeletonWrap : styles.skeletonWrap}>
+      {Array.from({ length: count }, (_, idx) => (
         <View key={idx} style={styles.skeletonCard}>
           <Skeleton width={104} height={104} borderRadius={12} />
           <View style={{ flex: 1, gap: 8 }}>
@@ -87,8 +89,15 @@ export default function ServiceSearchScreen({ navigation, route }) {
 
   const [results, setResults] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [filterModalOpen, setFilterModalOpen] = useState(false);
+
+  const requestIdRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const activeQueryRef = useRef(null);
 
   useEffect(() => {
     let mounted = true;
@@ -111,8 +120,18 @@ export default function ServiceSearchScreen({ navigation, route }) {
     setter((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
-  const fetchResults = useCallback(async (params) => {
-    setLoading(true);
+  const fetchResults = useCallback(async (params, pageToLoad = 1, append = false) => {
+    const requestId = ++requestIdRef.current;
+
+    if (append) {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    } else {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setLoading(true);
+    }
+
     try {
       const response = await exploreService.fetchServices({
         q: params.q || undefined,
@@ -127,17 +146,55 @@ export default function ServiceSearchScreen({ navigation, route }) {
         start_date: params.start_date || undefined,
         end_date: params.end_date || undefined,
         sort: params.sort || "newest",
-        per_page: 25,
+        page: pageToLoad,
+        per_page: PAGE_SIZE,
       });
-      setResults(Array.isArray(response?.data) ? response.data : []);
-      setTotalCount(response?.meta?.total ?? (response?.data?.length || 0));
+
+      if (requestId !== requestIdRef.current) return;
+
+      const incoming = Array.isArray(response?.data) ? response.data : [];
+      const meta = response?.meta || {};
+      const currentPage = Number(meta.current_page ?? pageToLoad);
+      const lastPage = Number(
+        meta.last_page ?? (incoming.length >= PAGE_SIZE ? currentPage + 1 : currentPage),
+      );
+      const total = Number(meta.total ?? incoming.length);
+
+      setResults((prev) => {
+        if (!append) return incoming;
+        const seen = new Set(prev.map((item) => String(item.id)));
+        const next = incoming.filter((item) => !seen.has(String(item.id)));
+        return [...prev, ...next];
+      });
+      setPage(currentPage);
+      setTotalCount(total);
+      setHasMore(currentPage < lastPage && incoming.length > 0);
     } catch {
-      setResults([]);
-      setTotalCount(0);
+      if (requestId !== requestIdRef.current) return;
+      if (!append) {
+        setResults([]);
+        setTotalCount(0);
+        setPage(1);
+        setHasMore(false);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) {
+        if (append) {
+          loadingMoreRef.current = false;
+          setLoadingMore(false);
+        } else {
+          setLoading(false);
+        }
+      }
     }
   }, []);
+
+  const handleLoadMore = useCallback(() => {
+    if (loading || loadingMoreRef.current || !hasMore || !activeQueryRef.current) {
+      return;
+    }
+    fetchResults(activeQueryRef.current, page + 1, true);
+  }, [fetchResults, hasMore, loading, page]);
 
   useEffect(() => {
     const queryPayload = {
@@ -154,6 +211,7 @@ export default function ServiceSearchScreen({ navigation, route }) {
       end_date: endDate,
       sort,
     };
+    activeQueryRef.current = queryPayload;
     navigation.setParams({
       ...queryPayload,
       location_name: locationName,
@@ -166,7 +224,7 @@ export default function ServiceSearchScreen({ navigation, route }) {
     });
 
     const timer = setTimeout(() => {
-      fetchResults(queryPayload);
+      fetchResults(queryPayload, 1, false);
     }, 220);
 
     return () => clearTimeout(timer);
@@ -336,6 +394,19 @@ export default function ServiceSearchScreen({ navigation, route }) {
             maxToRenderPerBatch={8}
             initialNumToRender={6}
             removeClippedSubviews={true}
+            onEndReached={handleLoadMore}
+            onEndReachedThreshold={0.4}
+            ListFooterComponent={
+              loadingMore ? (
+                <ResultSkeletonList count={2} inline />
+              ) : !hasMore && results.length > 0 && totalCount > PAGE_SIZE ? (
+                <View style={styles.endOfListWrap}>
+                  <AppText style={styles.endOfListText}>
+                    Đã hiển thị tất cả {results.length}/{totalCount} dịch vụ
+                  </AppText>
+                </View>
+              ) : null
+            }
             renderItem={({ item }) => {
               const displayName = item.name || item.title || "Dịch vụ du lịch";
               const thumb =
@@ -808,6 +879,19 @@ const styles = StyleSheet.create({
   skeletonWrap: {
     paddingHorizontal: spacing.md,
     gap: 12,
+  },
+  footerSkeletonWrap: {
+    paddingTop: 4,
+    gap: 12,
+  },
+  endOfListWrap: {
+    alignItems: "center",
+    paddingVertical: 14,
+  },
+  endOfListText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: colors.inkSubtle,
   },
   skeletonCard: {
     flexDirection: "row",
